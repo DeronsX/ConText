@@ -1,0 +1,3 @@
+446b5f3be8ab2d8b3ce48fddfe00c313830f05bbed833236eb003f25dcc618b4  ConText-v1.1.5-Setup-win-x64.exe
+162bd0a4aba6db436c3513fe67d39f68e85a4d24741ef70f8e1a04800aaeb550  ConText-v1.1.5-Portable-win-x64.zip
+97e1e1febbc25c95da4edcd6b7a349cdfda951e39e49364f5633851202458fa8  ConText-v1.1.5-Source.zip

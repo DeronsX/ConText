@@ -1,0 +1,26 @@
+name: Attach checked ConText 1.1.5 files
+on:
+  push:
+    branches: ['builds/v1.1.5']
+    paths: ['.github/workflows/attach-v1.1.5.yml']
+permissions:
+  contents: write
+jobs:
+  upload:
+    if: github.repository == 'DeronsX/ConText' && github.event.before == '55ed1b642af7f1996d79a995608ec9e5d96e92a7'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 55ed1b642af7f1996d79a995608ec9e5d96e92a7
+          persist-credentials: false
+      - name: Verify previously tested files
+        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Attach files to the existing draft without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api repos/DeronsX/ConText/releases/504428597 | jq -e '.draft and .tag_name=="v1.1.5" and .target_commitish=="85bd4ac15b31519cb382b2e55df6f485403678a2"'
+          gh release upload v1.1.5 --repo DeronsX/ConText ConText-v1.1.5-Setup-win-x64.exe ConText-v1.1.5-Portable-win-x64.zip ConText-v1.1.5-Source.zip SHA256SUMS.txt

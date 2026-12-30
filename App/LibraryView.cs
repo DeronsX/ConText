@@ -1,0 +1,330 @@
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace ConText;
+
+public record RowView(Entry Item, string Folder, bool Enabled)
+{
+    public string Title => Item.Title;
+    // Only the visible rows in quick search need the combined description.
+    public string Detail => Folder + "   " + string.Join(" · ", Item.Keys) + " " + Item.Hotkey;
+    public string Badge => Item.Badge;
+    public string Preview => Item.Preview;
+    public double Alpha => Enabled ? 1 : .46;
+    public string Star => Item.Favorite ? "★  " : "";
+    public Visibility HasKey => Badge.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+}
+public partial class MainWindow
+{
+    static readonly string[] views = ["Все разделы", "Избранное", "Недавно использованные", "Отключённые", "Без раздела"];
+    static readonly string[] sorts = ["Порядок", "Название", "Сокращение", "Изменение", "Частота"];
+    Guid? CurrentFolder => Guid.TryParse(p.View, out var g) ? g : null;
+    Guid? editing;
+    bool dirty, updating;
+    Func<bool>? saveAction;
+    readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    RowView RowOf(Entry e) => new(e, catalog.PathOf(e.Parent), catalog.Active(e));
+    Entry[] Selection() => Rows.SelectedItems.Cast<RowView>().Select(i => i.Item).ToArray();
+    void BindLibrary()
+    {
+        New.Click += (_, _) => Add(); First.Click += (_, _) => Add();
+        FromAText.Click += (_, _) => ImportPath(null, true);
+        Import.Click += (_, _) => ImportPath(); Export.Click += (_, _) => ExportData(Lib);
+        Settings.Click += (_, _) => Options();
+        Sections.Click += (_, _) => SectionList();
+        Search.TextChanged += (_, _) => { Placeholder.Visibility = Search.Text == "" ? Visibility.Visible : Visibility.Collapsed; debounce.Stop(); debounce.Start(); };
+        debounce.Tick += (_, _) => { debounce.Stop(); Refresh(false); };
+        SearchMode.Click += (_, _) => { p.AllSearch = !p.AllSearch; Refresh(false); };
+        Rows.SelectionChanged += (_, _) =>
+        {
+            if (updating || Rows.SelectedItem is not RowView row || row.Item.Id == editing) return;
+            if (!Leave()) { Choose(editing); return; }
+            OpenEdit(row.Item);
+        };
+        Rows.PreviewMouseRightButtonDown += (_, a) =>
+        {
+            if (ItemsControl.ContainerFromElement(Rows, a.OriginalSource as DependencyObject) is ListBoxItem item)
+            {
+                if (!item.IsSelected) Rows.SelectedItem = item.Content;
+                a.Handled = true; Actions(item);
+            }
+        };
+        Bulk.Click += (_, _) => Actions(Bulk);
+        Sort.Click += (_, _) => Menu(Sort, sorts.Select(v => (v, (Action)(() => { p.Sort = v; Refresh(false); }))).ToArray());
+        PreviewKeyDown += (_, a) =>
+        {
+            if (Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                if (a.Key == Key.N) Add();
+                else if (a.Key == Key.S) saveAction?.Invoke();
+                else if (a.Key == Key.D) Duplicate();
+                else if (a.Key == Key.F) { Search.Focus(); Search.SelectAll(); } else return;
+            }
+            else if (a.Key == Key.Delete && Rows.IsKeyboardFocusWithin) Remove();
+            else if (a.Key == Key.Escape) { if (Search.IsKeyboardFocusWithin) Search.Clear(); else CancelEdit(); }
+            else return;
+            a.Handled = true;
+        };
+        PreviewDragOver += (_, a) => { if (a.Data.GetDataPresent(DataFormats.FileDrop)) { a.Effects = DragDropEffects.Copy; a.Handled = true; } };
+        PreviewDrop += (_, a) => { if (a.Data.GetData(DataFormats.FileDrop) is string[] paths) { a.Handled = true; foreach (var path in paths) ImportPath(path); } };
+        Point start = default; Entry? dragging = null;
+        Rows.PreviewMouseLeftButtonDown += (_, a) => { start = a.GetPosition(Rows); dragging = ((ItemsControl.ContainerFromElement(Rows, a.OriginalSource as DependencyObject) as ListBoxItem)?.Content as RowView)?.Item; };
+        Rows.MouseMove += (_, a) =>
+        {
+            if (dragging != null && a.LeftButton == MouseButtonState.Pressed && (a.GetPosition(Rows) - start).Length > 8)
+            {
+                var source = dragging; dragging = null; DragDrop.DoDragDrop(Rows, source, DragDropEffects.Move);
+            }
+        };
+        Rows.Drop += (_, a) =>
+        {
+            if (a.Data.GetData(typeof(Entry)) is Entry s && ItemsControl.ContainerFromElement(Rows, a.OriginalSource as DependencyObject) is ListBoxItem item)
+                Reorder(s, ((RowView)item.Content).Item);
+        };
+    }
+    void Reorder(Entry e, Entry target)
+    {
+        if (e.Id == target.Id || e.Parent != target.Parent || !Leave()) return;
+        var list = Lib.Children(target.Parent).ToList(); int to = list.FindIndex(i => i.Id == target.Id);
+        list.RemoveAll(i => i.Id == e.Id); list.Insert(to, e); p.Sort = sorts[0];
+        Commit(Lib.Put(list.Select((i, n) => i with { Order = n })), e.Folder ? null : e.Id);
+    }
+    void Remember()
+    {
+        if (editing is Guid g && catalog.ById.ContainsKey(g)) p.Last[p.View] = g;
+        if (Child<ScrollViewer>(Rows) is { } s) p.Scroll[p.View] = s.VerticalOffset;
+    }
+    void Choose(Guid? selected)
+    {
+        updating = true;
+        Rows.SelectedItem = selected is Guid id && id != Guid.Empty
+            ? Rows.Items.Cast<RowView>().FirstOrDefault(i => i.Item.Id == id) : null;
+        if (Rows.SelectedItem != null) Rows.ScrollIntoView(Rows.SelectedItem);
+        updating = false;
+    }
+    void Refresh(bool restore = true, Guid? focus = null)
+    {
+        if (CurrentFolder is Guid g && !catalog.ById.ContainsKey(g)) p.View = views[0];
+        var folder = Lib.Get(CurrentFolder);
+        SectionName.Text = folder == null ? p.View : folder.Title + (folder.Badge == "" ? "" : "   ·   " + folder.Badge);
+        SearchMode.Content = p.AllSearch ? "Везде" : "Ctrl + F";
+        Sort.Content = p.Sort + "  ↓";
+        var total = Lib.Items.Count - catalog.FolderCount;
+        Counts.Text = $"Шаблонов  {total}    ·    Разделов  {Lib.Items.Count - total}";
+        string text = Search.Text.Trim();
+        var data = catalog.Search(text);
+        if (!p.AllSearch || text == "") data = p.View switch
+        {
+            "Избранное" => data.Where(i => i.Favorite),
+            "Недавно использованные" => data.Where(i => i.LastUse != null),
+            "Отключённые" => data.Where(i => !catalog.Active(i)),
+            "Без раздела" => data.Where(i => i.Parent == null),
+            _ => folder == null ? data : data.Where(i => i.Parent == folder.Id)
+        };
+        data = p.Sort switch
+        {
+            "Название" => data.OrderBy(i => i.Title),
+            "Сокращение" => data.OrderBy(i => i.Badge),
+            "Изменение" => data.OrderByDescending(i => i.Modified),
+            "Частота" => data.OrderByDescending(i => i.Uses),
+            _ => p.View == views[2] ? data.OrderByDescending(i => i.LastUse) : data.OrderBy(i => i.Order)
+        };
+        var rows = data.Select(RowOf).ToList();
+        Browser.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Welcome.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        WelcomeTitle.Text = text.Length > 0 ? "Ничего не найдено" : "Здесь пока нет шаблонов";
+        WelcomeText.Text = text.Length > 0 ? "Измените запрос или включите поиск\nпо всей библиотеке." : "Импортируйте готовую библиотеку\nиз aText или создайте первый шаблон.";
+        updating = true; Rows.ItemsSource = rows; updating = false;
+        var id = focus ?? (restore ? p.Last.GetValueOrDefault(p.View) : editing);
+        Choose(id);
+        if (restore)
+        {
+            OpenEdit((Rows.SelectedItem as RowView)?.Item);
+            if (focus == null && p.Scroll.TryGetValue(p.View, out var y)) Dispatcher.InvokeAsync(() => Child<ScrollViewer>(Rows)?.ScrollToVerticalOffset(y), DispatcherPriority.Loaded);
+        }
+    }
+    void Add() { if (!Leave()) return; Choose(null); OpenEdit(new Entry { Parent = CurrentFolder, Order = Lib.Items.Count, Trigger = p.Trigger, Boundary = p.Boundary, AnyLayout = p.AnyLayout }); }
+    bool Leave()
+    {
+        if (!dirty) return true;
+        return Decide(this, "Есть несохранённые изменения", "Сохранить изменения в шаблоне?", "Сохранить", "Отменить изменения", "Продолжить") switch
+        {
+            0 => saveAction?.Invoke() == true,
+            1 => Discard(),
+            _ => false
+        };
+    }
+    bool Discard() { OpenEdit(Lib.Get(editing)); return true; }
+    void CancelEdit() { if (dirty && Decide(this, "Отменить изменения?", "Вернуть последнюю сохранённую версию?", "Отменить изменения", "Продолжить") != 0) return; OpenEdit(Lib.Get(editing)); }
+    bool Commit(Library next, Guid? focus = null, bool backup = false)
+    {
+        try
+        {
+            var updated = new Catalog(next);
+            FlushUsage();
+            if (backup) db.Backup();
+            db.Save(next, Lib); catalog = updated; dirty = false;
+            Configure(); Refresh(true, focus);
+            return true;
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "ConText"); return false; }
+    }
+    void Actions(FrameworkElement anchor)
+    {
+        if (Selection().Length == 0) { Notify("Сначала выберите шаблон."); return; }
+        Menu(anchor, ("Скопировать текст", () => Guard(() => Clipboard.SetText(string.Join("\r\n", Selection().Select(i => i.Text))))),
+        ("Дублировать", Duplicate), ("Переместить…", MoveItems), ("Изменить избранное", () => Mass(e => e with { Favorite = !e.Favorite })),
+        ("Включить", () => Mass(e => e with { Enabled = true })), ("Отключить", () => Mass(e => e with { Enabled = false })),
+        ("Экспортировать…", () => ExportData(Lib.Subset(Selection().Select(i => i.Id)))), ("Удалить…", Remove));
+    }
+    void Mass(Func<Entry, Entry> mutation)
+    {
+        var ids = Selection().Select(i => i.Id).ToArray();
+        if (ids.Length == 0 || !Leave()) return;
+        Commit(Lib.Put(ids.Select(id => mutation(catalog.ById[id]) with { Modified = DateTime.UtcNow })), ids[0], ids.Length > 1);
+    }
+    void Duplicate()
+    {
+        var picked = Selection(); if (picked.Length == 0 || !Leave()) return;
+        var copies = picked.Select((i, n) => catalog.ById[i.Id].Duplicate(Lib.Items.Count + n) with { Name = i.Title + " · копия", Enabled = false }).ToList();
+        Commit(Lib.Put(copies), copies[0].Id);
+    }
+    void Remove()
+    {
+        var picked = Selection();
+        if (picked.Length == 0 || !Leave() || Decide(this, "Удаление", $"Удалить выбранные шаблоны ({picked.Length})?", "Удалить", "Отмена") != 0) return;
+        Commit(Lib.Delete(picked.Select(i => i.Id)), null, true);
+    }
+    ComboBox Folders(Guid? current, HashSet<Guid>? ignore = null)
+    {
+        var list = new[] { new FolderOption(null, "Без раздела") }.Concat(catalog.Folders.Where(e => ignore?.Contains(e.Id) != true).Select(e => new FolderOption(e.Id, catalog.PathOf(e.Id))).OrderBy(x => x.Name)).ToList();
+        return new ComboBox { ItemsSource = list, DisplayMemberPath = "Name", SelectedIndex = Math.Max(0, list.FindIndex(v => v.Id == current)) };
+    }
+    record FolderOption(Guid? Id, string Name) { public override string ToString() => Name; }
+    static Guid? FolderId(ComboBox c) => (c.SelectedItem as FolderOption)?.Id;
+    void MoveItems()
+    {
+        var w = Dialog(this, "Переместить в раздел"); var dest = Folders(CurrentFolder);
+        w.Content = Stack(Field("Раздел", dest), Btn("Переместить", () => { w.Close(); Mass(i => i with { Parent = FolderId(dest) }); }, "Primary")).Gap(20, 20, 20, 20);
+        w.ShowDialog();
+    }
+    void Switch(string view)
+    {
+        if (!Leave()) return; Remember(); p.View = view; Search.Clear(); debounce.Stop(); Refresh();
+    }
+    void SectionList()
+    {
+        var popup = new Popup { PlacementTarget = Sections, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 3 };
+        var create = Btn("", () => { popup.IsOpen = false; EditSection(null); });
+        create.Content = IconText("folder+", "Новый раздел", "Lilac"); create.Background = BrushOf("Selected"); create.HorizontalContentAlignment = HorizontalAlignment.Left;
+        var list = new ListBox { MaxHeight = Math.Max(195, ActualHeight * .55) };
+        ListBoxItem? active = null;
+        void AddRow(string id, string name, string icon, int depth = 0, Entry? e = null)
+        {
+            var row = new ListBoxItem { Tag = id };
+            var inner = new DockPanel();
+            if (p.View == id) { var check = new System.Windows.Shapes.Path { Data = Geometry.Parse("M1,6 L5,10 14,1"), Stroke = BrushOf("Ink"), StrokeThickness = 1.6, VerticalAlignment = VerticalAlignment.Center }; DockPanel.SetDock(check, Dock.Right); inner.Children.Add(check); active = row; }
+            if (e != null && (e.Keys.Length > 0 || e.Hotkey != ""))
+            {
+                var badge = Label(string.Join(" · ", e.Keys.Append(e.Hotkey).Where(s => s != "")), "Lilac").Ref(TextBlock.FontSizeProperty, "DetailSize").Gap(6, 0, 6);
+                DockPanel.SetDock(badge, Dock.Right); inner.Children.Add(badge);
+            }
+            FrameworkElement glyph = e != null && !string.IsNullOrEmpty(e.Icon) ? Label(e.Icon) : IconText(icon, "", icon == "star" ? "Gold" : "Ink");
+            if (e != null && !string.IsNullOrEmpty(e.Color)) try { glyph = new TextBlock { Text = e.Icon == "" ? "●" : e.Icon, Foreground = new SolidColorBrush(ColorOf(e.Color)) }; } catch { }
+            inner.Children.Add(glyph.Gap(Math.Min(72, depth * 14), 0, 12));
+            inner.Children.Add(new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            row.Content = inner; row.ToolTip = name;
+            if (e != null)
+            {
+                row.Opacity = catalog.Active(e) ? 1 : .5;
+                row.PreviewMouseRightButtonDown += (_, a) => { a.Handled = true; popup.StaysOpen = true; SectionActions(row, e, popup); };
+                row.AllowDrop = true; Point start = new();
+                row.PreviewMouseLeftButtonDown += (_, a) => start = a.GetPosition(list);
+                row.MouseMove += (_, a) => { if (a.LeftButton == MouseButtonState.Pressed && (a.GetPosition(list) - start).Length > 9) DragDrop.DoDragDrop(row, e, DragDropEffects.Move); };
+                row.Drop += (_, a) => { if (a.Data.GetData(typeof(Entry)) is Entry src) { popup.IsOpen = false; Reorder(src, e); } };
+            }
+            row.PreviewMouseLeftButtonUp += (_, a) => { a.Handled = true; popup.IsOpen = false; Switch(id); };
+            list.Items.Add(row);
+        }
+        string[] icons = ["folder", "star", "recent", "off", "folder"];
+        for (int j = 0; j < views.Length; j++) AddRow(views[j], views[j], icons[j]);
+        var children = catalog.Folders.OrderBy(f => f.Order).ToLookup(f => f.Parent);
+        void Tree(Guid? parent, int depth)
+        {
+            foreach (var f in children[parent])
+            {
+                AddRow(f.Id.ToString(), f.Title, "folder", depth, f); Tree(f.Id, depth + 1);
+            }
+        }
+        Tree(null, 0);
+        list.PreviewKeyDown += (_, a) =>
+        {
+            if (a.Key == Key.Escape) popup.IsOpen = false;
+            if (a.Key == Key.Enter && list.SelectedItem is ListBoxItem item) { popup.IsOpen = false; Switch((string)item.Tag); }
+        };
+        popup.Child = new Border { Width = Math.Max(320, Sections.ActualWidth), CornerRadius = new(Math.Clamp(p.Look.Radius, 0, 20)), Background = BrushOf("Panel"), BorderThickness = new(1), BorderBrush = BrushOf("Line"), Padding = new(8), Child = Stack(create, new Separator().Gap(2, 5, 2, 4), list) };
+        popup.Opened += (_, _) => { list.SelectedItem = active; active?.Focus(); if (active != null) list.ScrollIntoView(active); };
+        popup.IsOpen = true;
+    }
+    void SectionActions(ListBoxItem row, Entry e, Popup popup)
+    {
+        void Do(Action a) { popup.IsOpen = false; if (Leave()) a(); }
+        var menu = new ContextMenu { PlacementTarget = row, Placement = PlacementMode.MousePoint };
+        void ActionItem(string label, Action action) { var m = new MenuItem { Header = label }; m.Click += (_, _) => Do(action); menu.Items.Add(m); }
+        ActionItem("Изменить раздел…", () => EditSection(e));
+        ActionItem("Добавить вложенный…", () => EditSection(null, e.Id));
+        ActionItem(e.Enabled ? "Отключить раздел" : "Включить раздел", () => Commit(Lib.Put(e with { Enabled = !e.Enabled })));
+        ActionItem("Дублировать", () =>
+        {
+            var branch = Lib.Subset([e.Id], false);
+            var ids = branch.Items.ToDictionary(i => i.Id, i => Guid.NewGuid());
+            var copies = branch.Items.Select(i => i.Duplicate(i.Order) with { Id = ids[i.Id], Parent = i.Id == e.Id ? e.Parent : ids[i.Parent!.Value], Name = i.Id == e.Id ? e.Title + " · копия" : i.Name, Enabled = i.Id != e.Id && i.Enabled });
+            Commit(Lib.Put(copies)); Switch(ids[e.Id].ToString());
+        });
+        ActionItem("Экспорт раздела…", () => ExportData(Lib.Subset([e.Id], false)));
+        ActionItem("Удалить…", () =>
+        {
+            var choice = Lib.Children(e.Id).Any() ? Decide(this, "Удалить раздел?", "Содержимое можно перенести на уровень выше.", "Перенести", "Удалить всё", "Отмена") :
+                Decide(this, "Удалить раздел?", e.Title, "Удалить", "Отмена") == 0 ? 1 : -1;
+            if (choice is 0 or 1) Commit(Lib.Delete([e.Id], choice == 0), null, true);
+        });
+        menu.Closed += (_, _) => popup.IsOpen = false; menu.IsOpen = true;
+    }
+    void EditSection(Entry? old, Guid? parent = null)
+    {
+        if (!Leave()) return;
+        var src = old ?? new Entry { Folder = true, Parent = parent, Order = Lib.Items.Count };
+        var w = Dialog(this, old == null ? "Новый раздел" : "Изменить раздел");
+        var name = Box(src.Name); var keys = Box(src.Keys.FirstOrDefault() ?? ""); var hot = Box(src.Hotkey);
+        var parents = Folders(src.Parent, Lib.Branch(src.Id)); var icon = Box(src.Icon); var color = Box(src.Color); var on = Check("Раздел активен", src.Enabled);
+        var more = new Expander
+        {
+            Header = "Дополнительные параметры",
+            Content = Stack(Field("Родительский раздел", parents),
+            Pair(Field("Значок", icon), Field("Цвет HEX", color)), Btn("Выбрать цвет", () => color.Text = PickColor(color.Text) ?? color.Text), on)
+        };
+        var ok = Btn(old == null ? "Создать" : "Сохранить", () =>
+        {
+            if (string.IsNullOrWhiteSpace(name.Text)) { name.Focus(); return; }
+            var e = src with { Name = name.Text.Trim(), Keys = keys.Text.Trim() is { Length: > 0 } k ? [k] : [], Hotkey = hot.Text.Trim(), Parent = FolderId(parents), Icon = icon.Text, Color = color.Text, Enabled = on.IsChecked == true, Modified = DateTime.UtcNow };
+            if (!CheckEntry(w, e, out var next)) return;
+            if (Commit(next)) { w.Close(); Switch(e.Id.ToString()); }
+        }, "Primary"); ok.IsDefault = true;
+        w.Content = Stack(Field("Название", name), Pair(Field("Сокращение", keys), Field("Горячая клавиша", hot)), more, Line(ok, Btn("Отмена", w.Close).Gap(9)).Gap(top: 8)).Gap(20, 20, 20, 20);
+        w.ContentRendered += (_, _) => name.Focus(); w.ShowDialog();
+    }
+    bool CheckEntry(Window owner, Entry e, out Library next)
+    {
+        next = Lib.Put(e);
+        if (e.Hotkey != "" && !Engine.TryKey(e.Hotkey, out _, out _)) { MessageBox.Show(owner, "Используйте сочетание с модификатором, например Ctrl+Alt+K."); return false; }
+        var conflicts = catalog.Conflicts(e).ToList();
+        if (e.Enabled && conflicts.Count > 0)
+        {
+            int choice = Decide(owner, "Сокращения пересекаются", string.Join("\n", conflicts.Take(6).Select(i => i.Title + " · " + i.Badge)) + "\nМожно изменить сочетание или способ активации.", "Вернуться", "Отключить конфликтующие", "Оставить");
+            if (choice == 1) next = next.Put(conflicts.Select(i => i with { Enabled = false }));
+            else if (choice != 2) return false;
+        }
+        return true;
+    }
+}

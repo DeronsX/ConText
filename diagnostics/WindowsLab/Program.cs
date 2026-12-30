@@ -1,0 +1,506 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+
+internal static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+        Application.Run(new LabWindow());
+    }
+}
+
+internal sealed class LabWindow : Form, IMessageFilter
+{
+    const int Signal = 0x8000 + 50;
+    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] static extern nint GetFocus();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern bool PostMessageW(nint hwnd, uint msg, nint w, nint l);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] inputs, int size);
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    struct Input
+    {
+        [FieldOffset(0)] public uint type;
+        [FieldOffset(8)] public ushort vk;
+        [FieldOffset(12)] public uint flags;
+        [FieldOffset(24)] public nuint extra;
+    }
+    readonly string dir = Path.Combine(AppContext.BaseDirectory, "diagnostics");
+    readonly ComboBox stage = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 125 };
+    readonly Label state = new() { AutoSize = true, Text = "Готов к запуску" };
+    readonly Label counter = new() { AutoSize = true, ForeColor = Color.DarkRed };
+    readonly TextBox single = new() { Width = 670, PlaceholderText = "Обычное поле" };
+    readonly TextBox multi = new() { Width = 670, Height = 85, Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical };
+    readonly RichTextBox rich = new() { Width = 670, Height = 80, DetectUrls = false };
+    readonly TextBox chat = new() { Width = 670, PlaceholderText = "Локальный чат. Любой Enter здесь считается ошибкой." };
+    readonly Button start = new() { Text = "Запустить", AutoSize = true };
+    readonly Button stop = new() { Text = "Остановить", AutoSize = true, Enabled = false };
+    readonly CheckBox longRun = new() { Text = "Фон 60 мин", AutoSize = true };
+    readonly CheckBox cycles = new() { Text = "20 запусков", AutoSize = true };
+    readonly Button stress = new() { Text = "Нагрузка в поле чата", AutoSize = true, Enabled = false };
+    CancellationTokenSource? run, input;
+    Process? child;
+    nint main;
+    bool menu;
+    int downs, ups, sent, injected, choices, replacements;
+    readonly object sync = new();
+    readonly string log = $"lab-{DateTime.UtcNow:yyyyMMdd-HHmmss}.log";
+    public LabWindow()
+    {
+        Text = "ConText · стенд Windows x64";
+        Font = new Font("Segoe UI", 10);
+        ClientSize = new(755, 640);
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new(16), WrapContents = false, AutoScroll = true };
+        Controls.Add(panel);
+        stage.Items.AddRange(["idle", "off", "pass", "decode", "translate", "match", "full"]);
+        stage.SelectedIndex = 0;
+        var tools = new FlowLayoutPanel { AutoSize = true };
+        tools.Controls.AddRange([stage, start, stop, cycles, longRun]);
+        panel.Controls.Add(tools);
+        panel.Controls.Add(state);
+        panel.Controls.Add(new Label { AutoSize = true, Text = "full   •   zzx → OK     zzg → список     zzm → две строки     zzr → жирный     zzl → 10 000 знаков" });
+        panel.Controls.Add(single);
+        panel.Controls.Add(multi);
+        panel.Controls.Add(rich);
+        if (clipboardTest && Environment.GetCommandLineArgs().Contains("--multiline"))
+        {
+            int height = chat.Height;
+            chat.Multiline = true;
+            chat.Height = height;
+        }
+        panel.Controls.Add(chat);
+        panel.Controls.Add(counter);
+        var controls = new FlowLayoutPanel { AutoSize = true };
+        controls.Controls.Add(stress);
+        foreach (var (name, code) in new[] { ("Показать ConText", 1), ("В трей", 2), ("Звук вкл/выкл", 3) })
+        {
+            var action = new Button { Text = name, AutoSize = true };
+            action.Click += (_, _) =>
+            {
+                if (input == null && child is { HasExited:false } && IsChild(main, child))
+                    PostMessageW(main, Signal + 2, code, 0);
+            };
+            controls.Controls.Add(action);
+        }
+        panel.Controls.Add(controls);
+        panel.Controls.Add(new Label { AutoSize = true, Text = "Нагрузка использует SendInput. Только в отдельном сеансе с EN/RU.\nEsc или смена активного окна прекращает тест. Содержимое полей не записывается." });
+        start.Click += async (_, _) => await Run();
+        stop.Click += (_, _) => { input?.Cancel(); run?.Cancel(); };
+        stress.Click += async (_, _) => await Stress();
+        Deactivate += (_, _) => input?.Cancel();
+        chat.LostFocus += (_, _) => input?.Cancel();
+        FormClosing += (_, e) =>
+        {
+            if (run != null) { e.Cancel = true; input?.Cancel(); run.Cancel(); return; }
+            Application.RemoveMessageFilter(this);
+        };
+        Application.AddMessageFilter(this);
+        Count();
+    }
+    void Count() => counter.Text = $"Enter в чате     нажатий {downs}     отпусканий {ups}     отправок {sent}";
+    int readDelay, pasteCount;
+    bool ignorePaste;
+    public bool PreFilterMessage(ref Message m)
+    {
+        if (m.HWnd == chat.Handle && m.Msg == 256 && m.WParam == 86 && input != null &&
+            clipboardTest && (ModifierKeys & Keys.Control) != 0)
+        {
+            pasteCount++;
+            if (ignorePaste) return true;
+            // Simulate an application that handles Ctrl+V late. Only the test recipient waits.
+            if (readDelay > 0) Thread.Sleep(readDelay);
+            if (input.IsCancellationRequested || !OwnsChat()) return true;
+        }
+        if (m.Msg == 256 && m.WParam == 27 && input != null) input.Cancel();
+        if (m.HWnd != chat.Handle || m.WParam != 13 || m.Msg is not (256 or 257 or 260 or 261)) return false;
+        if (m.Msg is 256 or 260) { downs++; sent++; chat.Clear(); }
+        else ups++;
+        Count();
+        Log($"ERROR Enter down={downs} up={ups} sent={sent}");
+        input?.Cancel();
+        return true;
+    }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Signal && child != null && GetWindowThreadProcessId(m.WParam, out uint pid) != 0 && pid == child.Id)
+        {
+            if (m.LParam == 1) main = m.WParam;
+            if (m.LParam == 2) menu = true;
+            return;
+        }
+        base.WndProc(ref m);
+    }
+    void Log(string value)
+    {
+        try
+        {
+            lock (sync)
+            {
+                Directory.CreateDirectory(dir);
+                string file = Path.Combine(dir, log);
+                if (!File.Exists(file) || new FileInfo(file).Length < 2_000_000)
+                    File.AppendAllText(file, $"{DateTimeOffset.Now:O} tid={Environment.CurrentManagedThreadId} {value}\r\n", Encoding.UTF8);
+            }
+        }
+        catch (Exception ex) { Debug.WriteLine(ex.GetType().Name); }
+    }
+    static bool IsChild(nint hwnd, Process p) => hwnd != 0 && GetWindowThreadProcessId(hwnd, out var id) != 0 && id == p.Id;
+    async Task MonitorChild(Process p, TimeSpan limit, CancellationToken token)
+    {
+        // This thread is independent of both window message loops. Never enumerate or kill by name.
+        var timer = Stopwatch.StartNew();
+        try
+        {
+            while (!p.HasExited && !token.IsCancellationRequested && timer.Elapsed < limit)
+            {
+                p.Refresh();
+                Log($"pid={p.Id} elapsed_ms={timer.ElapsedMilliseconds} CPU_ms={p.TotalProcessorTime.TotalMilliseconds:F2} WS={p.WorkingSet64} private={p.PrivateMemorySize64} threads={p.Threads.Count} handles={p.HandleCount}");
+                if (p.PrivateMemorySize64 > 768L * 1024 * 1024 || p.HandleCount > 6000) { Log("resource limit"); break; }
+                if (p.WaitForExit(1000)) break;
+            }
+        }
+        catch (Exception ex) { Log("monitor " + ex.GetType().Name); }
+        finally
+        {
+            if (!p.HasExited)
+            {
+                nint hwnd = Volatile.Read(ref main);
+                if (IsChild(hwnd, p)) PostMessageW(hwnd, Signal + 1, 0, 0);
+                if (!p.WaitForExit(4500)) { Log("watchdog terminating its child"); p.Kill(false); p.WaitForExit(3000); }
+            }
+            if (p.HasExited) Log($"pid={p.Id} exit=0x{p.ExitCode:X8} duration_ms={timer.ElapsedMilliseconds}");
+        }
+    }
+    async Task Run()
+    {
+        if (run != null || input != null) return;
+        using var cts = new CancellationTokenSource();
+        run = cts;
+        start.Enabled = cycles.Enabled = longRun.Enabled = stage.Enabled = false;
+        stop.Enabled = true;
+        string mode = (string)stage.SelectedItem!;
+        int count = cycles.Checked ? 20 : 1;
+        var limit = TimeSpan.FromSeconds(count > 1 ? 25 : longRun.Checked ? 3620 : 240);
+        downs = ups = sent = 0; Count();
+        try
+        {
+            Log($"OS={Environment.OSVersion.Version} x64={Environment.Is64BitProcess} .NET={Environment.Version} mode={mode} runs={count}");
+            for (int i = 1; i <= count && !cts.IsCancellationRequested; i++)
+            {
+                state.Text = $"Запуск {i}/{count} · {mode}";
+                main = 0;
+                var exe = Path.Combine(AppContext.BaseDirectory, "ConText.exe");
+                var started = Stopwatch.StartNew();
+                using var p = Process.Start(new ProcessStartInfo(exe, $"--tray --diagnostics --lab={Handle},{Environment.ProcessId},{mode}") { UseShellExecute = false })!;
+                child = p;
+                using var stopChild = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                var monitor = Task.Run(() => MonitorChild(p, limit, stopChild.Token));
+                try
+                {
+                    while (main == 0 && !monitor.IsCompleted && !cts.IsCancellationRequested && started.ElapsedMilliseconds < 15000) await Task.Delay(25);
+                    if (main == 0) { Log("not ready"); break; }
+                    Log($"ready run={i} ms={started.ElapsedMilliseconds}");
+                    state.Text = $"Работает · {mode} · PID {p.Id} · {i}/{count}";
+                    if (count > 1)
+                    {
+                        if (IsChild(main, p)) PostMessageW(main, Signal + 2, 1, 0);
+                        await Task.Delay(1100);
+                        if (IsChild(main, p)) PostMessageW(main, Signal + 2, 2, 0);
+                        await Task.Delay(450);
+                    }
+                    else
+                    {
+                        stress.Enabled = mode == "full" && !longRun.Checked;
+                        single.Focus();
+                        await monitor;
+                    }
+                }
+                finally
+                {
+                    input?.Cancel(); stress.Enabled = false; stopChild.Cancel();
+                    await monitor;
+                    if (p.HasExited) state.Text = $"Запуск {i}/{count} · код завершения 0x{p.ExitCode:X8} · журнал /diagnostics";
+                    child = null;
+                }
+                if (!p.HasExited || p.ExitCode != 0) break;
+            }
+        }
+        catch (Exception ex) { Log("run " + ex.GetType().Name); state.Text = ex.GetType().Name; }
+        finally
+        {
+            child = null; run = null; main = 0;
+            start.Enabled = cycles.Enabled = longRun.Enabled = stage.Enabled = true;
+            stop.Enabled = stress.Enabled = false;
+        }
+    }
+    bool OwnsChat() => GetForegroundWindow() == Handle && GetFocus() == chat.Handle && child is { HasExited:false }
+        && IsChild(main, child);
+    bool FocusedChat() => OwnsChat() && !new[] {16,17,18,91,92}.Any(k => GetAsyncKeyState(k) < 0);
+    void SendKeysChecked(string keys, CancellationToken token, bool extended = false, bool shift = false)
+    {
+        var batch = new List<Input>();
+        void Shift(bool down) => batch.Add(new Input { type = 1, vk = 160, flags = down ? 0u : 2u, extra = 0x4C414231 });
+        bool held = shift;
+        if (held) Shift(true);
+        foreach (char vk in keys)
+        {
+            if (held && vk == 32) { Shift(false); held = false; }
+            int repeat = vk == 13 ? 4 : 1;
+            for (int i = 0; i <= repeat; i++) batch.Add(new Input
+            {
+                type = 1, vk = vk, flags = (extended ? 1u : 0) | (i == repeat ? 2u : 0), extra = 0x4C414231
+            });
+        }
+        if (held) Shift(false);
+        var events = batch.ToArray();
+        token.ThrowIfCancellationRequested();
+        if (!FocusedChat()) throw new OperationCanceledException();
+        if (SendInput((uint)events.Length, events, Marshal.SizeOf<Input>()) != events.Length) throw new InvalidOperationException();
+        injected += events.Length;
+    }
+    async Task WaitFor(Func<bool> done, CancellationToken token)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!done())
+        {
+            token.ThrowIfCancellationRequested();
+            if (!FocusedChat()) throw new OperationCanceledException();
+            if (timer.ElapsedMilliseconds > 1700) throw new TimeoutException();
+            await Task.Delay(10, token);
+        }
+    }
+    // Stop the clock on the actual change of the receiving control, not on SendInput return.
+    async Task Measure(string category, string keys, string expected, int count, CancellationToken token, int split = 0, bool shift = false)
+    {
+        var times = new double[count];
+        // Prefix outside the abbreviation exposes a stray second Backspace.
+        string prefix = category is "english-space" or "english-shift-space" or "rich-space" ? "123 " : "";
+        expected = prefix + expected;
+        for (int i = 0; i < count; i++)
+        {
+            chat.Clear();
+            if (prefix.Length != 0)
+            {
+                chat.Text = prefix;
+                chat.Select(prefix.Length, 0);
+            }
+            if (split > 0)
+            {
+                SendKeysChecked(keys[..split], token, shift: shift);
+                if (category == "last-key")
+                {
+                    await WaitFor(() => chat.TextLength == split, token);
+                    await Task.Delay(35, token);
+                }
+                else await WaitFor(() => menu && chat.TextLength == split, token);
+            }
+            long start = 0;
+            var changed = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Received(object? sender, EventArgs args)
+            {
+                if (start != 0 && chat.Text == expected && OwnsChat())
+                    changed.TrySetResult(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            }
+            chat.TextChanged += Received;
+            try
+            {
+                start = Stopwatch.GetTimestamp();
+                SendKeysChecked(keys[split..], token, shift: shift);
+                times[i] = await changed.Task.WaitAsync(TimeSpan.FromMilliseconds(1700), token);
+            }
+            catch (TimeoutException)
+            {
+                Log($"timeout {category} iteration={i+1} empty={chat.TextLength == 0} targetWithExtra={chat.Text.Contains(expected.TrimEnd())}");
+                throw;
+            }
+            finally { chat.TextChanged -= Received; menu = false; }
+            // Let the receiver drain trailing key-ups outside the measured interval.
+            if (category is "rich" or "rich-space" || prefix.Length != 0)
+            {
+                await Task.Delay(35, token);
+                if (chat.Text != expected) throw new InvalidOperationException("late edit");
+            }
+        }
+        var first = times[0];
+        Array.Sort(times);
+        Log(FormattableString.Invariant($"visible {category} n={count} first_ms={first:F2} median_ms={times[count/2]:F2} p95_ms={times[(int)Math.Ceiling(count*.95)-1]:F2} max_ms={times[^1]:F2}"));
+    }
+    readonly bool clipboardTest = Environment.GetCommandLineArgs().Contains("--clipboard");
+    async Task VerifyClipboard(CancellationToken token)
+    {
+        const string original = "Исходное сообщение 104", newer = "Новая копия 104";
+        if (!FocusedChat() || Clipboard.GetDataObject()?.GetFormats().Length != 0)
+            throw new InvalidOperationException("Needs an isolated empty clipboard");
+        void Copy(string value)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!FocusedChat()) throw new OperationCanceledException();
+            chat.Text = value; chat.SelectAll(); chat.Copy(); chat.Clear();
+            if (Clipboard.GetText() != value) throw new InvalidOperationException();
+        }
+        Copy(original);
+        Log("clipboard seeded");
+        pasteCount = 0;
+        await Measure("plain", "ZZX", "OK", 3, token);
+        await Measure("legacy-clip", "ZZC", "Только шаблон", 1, token);
+        await Measure("imported", "GHJVJ1", "Promo", 1, token);
+        replacements += 5;
+        chat.Clear();
+        SendKeysChecked("ZZB", token);
+        await Task.Delay(350, token);
+        if (!FocusedChat() || pasteCount != 0 || !chat.Text.Equals("zzb", StringComparison.OrdinalIgnoreCase)
+            || Clipboard.GetText() != original) throw new InvalidOperationException();
+        Log("clipboard plain, legacy and imported exact, token-only abbreviation preserved, no Ctrl+V");
+        foreach (int delay in new[] { 0, 650, 1200 })
+        {
+            readDelay = delay; pasteCount = 0;
+            chat.Clear();
+            SendKeysChecked("ZZR", token);
+            await Task.Delay(delay + 180, token);
+            if (!FocusedChat()) throw new OperationCanceledException();
+            Log($"clipboard lag_ms={delay} paste_count={pasteCount} template={chat.Text == "Тест"} old={chat.Text == original}");
+            if (chat.Text != "Тест" || pasteCount != 1) throw new InvalidOperationException();
+            replacements++;
+            await Task.Delay(500, token);
+            if (Clipboard.GetText() != original) throw new InvalidOperationException();
+            Log("clipboard original restored");
+        }
+        readDelay = 0;
+        await Measure("rich", "ZZR", "Тест", 20, token);
+        replacements += 20;
+        var html = Clipboard.GetText(TextDataFormat.Html);
+        var rtf = Clipboard.GetText(TextDataFormat.Rtf);
+        if (!html.Contains("Тест") || !rtf.StartsWith(@"{\rtf")) throw new InvalidOperationException();
+        Log("clipboard HTML and RTF available");
+        await Task.Delay(550, token);
+        if (Clipboard.GetText() != original) throw new InvalidOperationException();
+        Log("clipboard original restored after burst");
+        await Measure("long", "ZZL", new string('A', 10000), 1, token);
+        await Task.Delay(550, token);
+        if (Clipboard.GetText() != original) throw new InvalidOperationException();
+        replacements++;
+        Log("clipboard original restored after long text");
+        if (chat.Multiline)
+        {
+            readDelay = 650;
+            await Measure("multiline", "ZZM", "Привет 👋\r\nHello", 1, token);
+            replacements++;
+            readDelay = 0;
+            await Task.Delay(550, token);
+            if (Clipboard.GetText() != original) throw new InvalidOperationException();
+            Log("clipboard multiline emoji exact, original restored");
+        }
+        chat.Clear(); pasteCount = 0;
+        ignorePaste = true;
+        try
+        {
+            SendKeysChecked("ZZR", token);
+            await Task.Delay(3800, token);
+            if (!FocusedChat() || pasteCount != 1 || chat.TextLength != 0 || Clipboard.GetText() != original)
+                throw new InvalidOperationException();
+            Log("clipboard original restored after ignored paste");
+        }
+        finally { ignorePaste = false; }
+        await Measure("rich", "ZZR", "Тест", 1, token);
+        replacements++;
+        Copy(newer);
+        await Task.Delay(550, token);
+        if (Clipboard.GetText() != newer) throw new InvalidOperationException();
+        Log("clipboard newer copy preserved");
+        if (downs != 0 || ups != 0 || sent != 0) throw new InvalidOperationException();
+    }
+    async Task Stress()
+    {
+        if (run == null || input != null || child == null) return;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(run.Token);
+        cancel.CancelAfter(TimeSpan.FromSeconds(180));
+        var token = cancel.Token;
+        stress.Enabled = false;
+        chat.Focus(); chat.Clear();
+        input = cancel;
+        injected = choices = replacements = downs = ups = sent = 0; Count();
+        try
+        {
+            await Task.Delay(250, token);
+            if (Environment.GetCommandLineArgs().Contains("--speed"))
+            {
+                await Measure("last-key", "VPN", "Tunnel", 50, token, 2, shift: true);
+                await Measure("english", "VPS", "Tunnel", 40, token);
+                await Measure("english-shift", "VPN", "Tunnel", 40, token, shift: true);
+                await Measure("english-shift-space", "VPN ", "Tunnel ", 40, token, shift: true);
+                await Measure("english-space", "VPS ", "Tunnel ", 40, token);
+                // Negative cases must leave the original letters and space intact.
+                foreach (var raw in new[] { "vpn", "Vpn", "vPn", "VpN", "vpn ", "Vpn ", "VPS", "Vps", "GHJVJ1" })
+                {
+                    chat.Clear();
+                    foreach (char ch in raw)
+                        SendKeysChecked(char.ToUpperInvariant(ch).ToString(), token, shift: char.IsUpper(ch));
+                    await WaitFor(() => chat.Text == raw, token);
+                    await Task.Delay(250, token);
+                    if (chat.Text != raw || menu) throw new InvalidOperationException("case mismatch expanded");
+                }
+                Log("case mismatches unchanged n=9");
+                await Measure("rich-space", "ZZR ", "Тест ", 15, token);
+                await Measure("longer-alias", "ZZP1", "Extended", 20, token);
+                if (downs != 0 || ups != 0 || sent != 0) throw new InvalidOperationException();
+                Log("stress PASS");
+                return;
+            }
+            if (clipboardTest)
+            {
+                await VerifyClipboard(token);
+                Log("stress PASS");
+                return;
+            }
+            if (!Environment.GetCommandLineArgs().Contains("--response"))
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    chat.Clear();
+                    SendKeysChecked(new string('A', 50), token);
+                    await WaitFor(() => chat.TextLength == 50, token);
+                }
+                for (int i = 0; i < 1000; i++)
+                {
+                    chat.Clear(); SendKeysChecked("ZZX", token);
+                    await WaitFor(() => chat.Text == "OK", token);
+                    replacements++;
+                }
+                for (int i = 0; i < 100; i++)
+                {
+                    menu = false; chat.Clear(); SendKeysChecked("ZZG", token);
+                    await WaitFor(() => menu && chat.TextLength == 3, token);
+                    SendKeysChecked("\r", token, (i & 1) != 0);
+                    await WaitFor(() => chat.Text == "One", token);
+                    choices++;
+                }
+                await Task.Delay(250, token);
+                state.Text = "Проверка отклика";
+                Log($"base events={injected} expansions={replacements} choices={choices} EnterDown={downs} EnterUp={ups}");
+            }
+            await Measure("plain", "ZZX", "OK", 100, token);
+            await Measure("rich", "ZZR", "Тест", 20, token);
+            await Measure("prefix", "ZZP", "Prefix", 10, token);
+            await Measure("continued", "ZZP1", "Extended", 20, token);
+            await Measure("group-digit", "GHJVJ1", "Promo", 20, token, 5);
+            await Measure("group-burst", "GHJVJ1", "Promo", 20, token);
+            await Measure("group-long", "GHJVJ20", "Long", 20, token);
+            await Measure("group-short", "GHJVJ2", "Short", 10, token);
+            await Measure("space", "GHJVJ2 ", "Short ", 10, token);
+            if (downs != 0 || ups != 0 || sent != 0) throw new InvalidOperationException();
+            state.Text = $"Пройдено · событий {injected} · измерений отклика 230";
+            Log("stress PASS");
+        }
+        catch (Exception ex) { state.Text = "Нагрузка остановлена · " + ex.GetType().Name; Log("stress STOP " + ex.GetType().Name); }
+        finally
+        {
+            Log($"events={injected} expansions={replacements} choices={choices} EnterDown={downs} EnterUp={ups}");
+            input = null; stress.Enabled = child is { HasExited:false };
+        }
+    }
+}

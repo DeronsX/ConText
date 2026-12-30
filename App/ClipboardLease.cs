@@ -1,0 +1,273 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using System.Text;
+using static ConText.Native;
+
+namespace ConText;
+
+// Snapshot only movable data. Ownership and the sequence number are checked under OpenClipboard.
+internal sealed class ClipboardLease(nint owner) : IDisposable
+{
+    [DllImport("user32.dll", SetLastError = true)] static extern bool OpenClipboard(nint hwnd);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern nint GetClipboardOwner();
+    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")] static extern nint GetOpenClipboardWindow();
+    readonly uint marker = RegisterClipboardFormat("ConText.Lease.v1");
+    bool OwnsClipboard() => GetClipboardOwner() == owner && sequence != 0 &&
+        GetClipboardSequenceNumber() == sequence && (!marked || IsClipboardFormatAvailable(marker));
+    [DllImport("user32.dll", SetLastError = true)] static extern uint EnumClipboardFormats(uint previous);
+    [DllImport("user32.dll")] static extern nint GetClipboardData(uint fmt);
+    [DllImport("user32.dll")] static extern nint SetClipboardData(uint fmt, nint data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
+    [DllImport("kernel32.dll")] static extern nint GlobalAlloc(uint flags, nuint bytes);
+    [DllImport("kernel32.dll")] static extern nint GlobalLock(nint h);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint h);
+    [DllImport("kernel32.dll")] static extern nint GlobalFree(nint h);
+    [DllImport("kernel32.dll")] static extern nuint GlobalSize(nint h);
+    Dictionary<uint, byte[]>? saved;
+    uint sequence;
+    int token;
+    bool disposed, marked;
+    Task<SnapshotData?>? reading;
+    Publication? current;
+
+    // Windows requests each advertised format at most once. Only an identifiable
+    // reader in the recipient process can shorten the conservative timeout.
+    sealed class Publication(Dictionary<uint, byte[]> formats, uint pid)
+    {
+        public readonly Dictionary<uint, byte[]> Pending = formats;
+        public readonly uint Pid = pid;
+        public readonly TaskCompletionSource Read = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Sent, CanReplace;
+    }
+
+    static bool Offer(uint format)
+    {
+        // For delayed rendering a null return is also the successful result.
+        SetClipboardData(format, 0);
+        return IsClipboardFormatAvailable(format);
+    }
+
+    internal void Render(uint format)
+    {
+        // WM_RENDERFORMAT runs on the owner STA. The reader already has the
+        // clipboard open. Never open, close or read from it in this callback.
+        try
+        {
+            if (current is not { } item || !item.Pending.TryGetValue(format, out var bytes) ||
+                GetClipboardOwner() != owner) return;
+            var readerWindow = GetOpenClipboardWindow();
+            if (!Put(format, bytes)) return;
+            item.Pending.Remove(format);
+            sequence = GetClipboardSequenceNumber();
+            if (!item.Sent) return;
+            // OpenClipboard(NULL) is common. Allow a new expansion after this
+            // read, but don't shorten the timeout for an unidentified reader.
+            if (readerWindow == 0) item.CanReplace = true;
+            else if (GetWindowThreadProcessId(readerWindow, out var pid) != 0 && pid == item.Pid)
+            {
+                item.CanReplace = true;
+                item.Read.TrySetResult();
+            }
+        }
+        catch (Exception ex) { TraceLog.Fault("render", ex); }
+    }
+    sealed record SnapshotData(Dictionary<uint, byte[]> Blocks, uint Sequence);
+
+    static bool Put(uint fmt, byte[] content)
+    {
+        var handle = GlobalAlloc(0x42, (nuint)content.Length);
+        if (handle == 0) return false;
+        var ptr = GlobalLock(handle);
+        if (ptr != 0)
+        {
+            Marshal.Copy(content, 0, ptr, content.Length); GlobalUnlock(handle);
+            if (SetClipboardData(fmt, handle) != 0) return true;
+        }
+        GlobalFree(handle); return false;
+    }
+    static Dictionary<uint, byte[]>? Snapshot()
+    {
+        var map = new Dictionary<uint, byte[]>();
+        int left = 48 * 1024 * 1024;
+        for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f))
+        {
+            if (f == 2 && (IsClipboardFormatAvailable(8) || IsClipboardFormatAvailable(17))) continue; // Windows synthesizes CF_DIB for bitmaps.
+            if (map.Count >= 128 || f is 2 or 3 or 9 or 14 or >= 128 and < 0xC000) return null;
+            var handle = GetClipboardData(f);
+            if (handle == 0) return null;
+            var size = GlobalSize(handle);
+            if (size == 0 || size > (nuint)left) return null;
+            var ptr = GlobalLock(handle); if (ptr == 0) return null;
+            try { var data = new byte[(int)size]; Marshal.Copy(ptr, data, 0, data.Length); map[f] = data; left -= data.Length; }
+            finally { GlobalUnlock(handle); }
+        }
+        return Marshal.GetLastPInvokeError() == 0 ? map : null;
+    }
+    // A clipboard provider may render data lazily. Isolate that call from the
+    // hook and WPF. A late read has no authority to empty or publish anything.
+    readonly BlockingCollection<TaskCompletionSource<SnapshotData?>> requests = new(1);
+    Thread? reader;
+    Task<SnapshotData?> ReadAsync()
+    {
+        if (reader == null)
+        {
+            var worker = new Thread(ReadLoop) { IsBackground = true, Name = "ConText clipboard read" };
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+            reader = worker;
+        }
+        var tcs = new TaskCompletionSource<SnapshotData?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!requests.TryAdd(tcs)) tcs.TrySetResult(null);
+        return tcs.Task;
+    }
+    void ReadLoop()
+    {
+        foreach (var tcs in requests.GetConsumingEnumerable())
+        {
+            SnapshotData? result = null;
+            try
+            {
+                if (OpenClipboard(0))
+                {
+                    try
+                    {
+                        var blocks = Snapshot();
+                        if (blocks != null) result = new(blocks, GetClipboardSequenceNumber());
+                    }
+                    finally { CloseClipboard(); }
+                }
+            }
+            catch (Exception ex) { TraceLog.Fault("snapshot", ex); }
+            finally { tcs.TrySetResult(result); }
+        }
+    }
+    async Task<bool> Open(Func<bool> valid)
+    {
+        for (int i = 0; i < 6 && !disposed && valid(); i++)
+        {
+            if (OpenClipboard(owner)) return true;
+            if (i == 5) { TraceLog.Write("OpenClipboard", "busy", Marshal.GetLastPInvokeError()); break; }
+            await Task.Delay(15);
+        }
+        return false;
+    }
+    public async Task<bool> Paste(Target target, string text, string? html, string? rtf, int delay, Func<bool> valid,
+        Func<Func<bool>, ValueTask<(bool Accepted, bool PasteQueued)>> submit)
+    {
+        if (disposed || reading is { IsCompleted: false } || !valid()) return false;
+        var formats = new Dictionary<uint, byte[]> { [13] = Encoding.Unicode.GetBytes(text + "\0") };
+        if (html != null) formats[RegisterClipboardFormat("HTML Format")] = Encoding.UTF8.GetBytes(SafeMarkup.ClipboardHtml(html) + "\0");
+        if (rtf != null) formats[RegisterClipboardFormat("Rich Text Format")] = Encoding.Latin1.GetBytes(rtf + "\0");
+        if (formats.ContainsKey(0) || marker == 0) return false;
+
+        // Preserve the very first snapshot throughout a burst of pastes.
+        if (!await Open(valid)) return false;
+        bool reuse = saved != null && OwnsClipboard();
+        if (reuse && current is { Sent: true, CanReplace: false })
+        {
+            // Do not overwrite an unread paste or delete another abbreviation.
+            CloseClipboard();
+            return false;
+        }
+        if (!reuse)
+        {
+            current = null; saved = null;
+            uint expected = GetClipboardSequenceNumber();
+            CloseClipboard();
+            reading = ReadAsync();
+            SnapshotData? snapshot;
+            try { snapshot = await reading.WaitAsync(TimeSpan.FromMilliseconds(350)); }
+            catch (TimeoutException) { TraceLog.Write("clipboard", "read-timeout"); return false; }
+            reading = null;
+            if (snapshot == null || expected != snapshot.Sequence || !await Open(valid)) return false;
+            if (GetClipboardSequenceNumber() != expected) { CloseClipboard(); return false; }
+            saved = snapshot.Blocks;
+        }
+        var item = new Publication(formats, target.Pid);
+        bool emptied = false, ready = false, queued = false;
+        try
+        {
+            try
+            {
+                if (!valid() || !target.Same || !EmptyClipboard()) return false;
+                emptied = true;
+                current?.Pending.Clear();
+                current = item;
+                marked = Put(marker, [1, 0]);
+                ready = marked && formats.Keys.All(Offer);
+            }
+            finally
+            {
+                CloseClipboard();
+                // Publication can advance the sequence at CloseClipboard.
+                // Owner + marker must still agree before either paste or restore.
+                if (emptied) sequence = GetClipboardSequenceNumber();
+            }
+            if (!ready || !OwnsClipboard()) return false;
+            item.Sent = true;
+            var result = await submit(() => valid() && OwnsClipboard());
+            queued = result.PasteQueued;
+            return result.Accepted;
+        }
+        finally
+        {
+            if (emptied)
+            {
+                item.Sent = queued;
+                _ = RestoreAfter(++token, item, Math.Clamp(delay, 50, 5000));
+            }
+            else if (!reuse) saved = null;
+        }
+    }
+    async Task RestoreAfter(int ticket, Publication item, int delay)
+    {
+        try
+        {
+            if (item.Sent)
+            {
+                // A successful SendInput only queues Ctrl+V. Start the grace
+                // period at the read, not at the moment we queued the keys.
+                try { await item.Read.Task.WaitAsync(TimeSpan.FromSeconds(3)); }
+                catch (TimeoutException) { if (token == ticket) TraceLog.Write("clipboard", "unconfirmed-read"); }
+                if (ticket != token || disposed) return;
+                await Task.Delay(delay);
+            }
+            for (int n = 0; n < 20 && token == ticket && !disposed; n++)
+            {
+                if (Restore()) return;
+                await Task.Delay(40);
+            }
+            if (token == ticket && !disposed) TraceLog.Write("clipboard", "restore-timeout");
+        }
+        catch (Exception ex) { TraceLog.Fault("restore", ex); }
+    }
+    bool Restore()
+    {
+        if (saved == null) return true;
+        if (!OpenClipboard(owner)) return false;
+        try
+        {
+            if (!OwnsClipboard()) { current = null; saved = null; TraceLog.Write("clipboard", "new-owner-or-sequence"); return true; }
+            if (!EmptyClipboard()) return false;
+            current = null; marked = false;
+            bool ok = true;
+            foreach (var pair in saved) ok &= Put(pair.Key, pair.Value);
+            sequence = GetClipboardSequenceNumber();
+            TraceLog.Write("clipboard", ok ? "restored" : "restore-failed");
+            if (ok) saved = null;
+            return ok;
+        }
+        finally { CloseClipboard(); }
+    }
+    public void Dispose()
+    {
+        disposed = true;
+        requests.CompleteAdding();
+        token++;
+        if (!Restore()) TraceLog.Write("clipboard", "busy-on-exit");
+    }
+}

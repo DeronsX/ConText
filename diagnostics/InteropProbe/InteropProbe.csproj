@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../App/Native.cs;../../App/TraceLog.cs;../../App/Lab.cs;../../App/KeyTranslator.cs" />
+    <ProjectReference Include="../../Core/Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>ConText · Локальные поля</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.6 system-ui}body{max-width:680px;margin:6vh auto;padding:16px}label,section{display:block;margin:20px 0}
+input,textarea,[contenteditable]{display:block;box-sizing:border-box;width:100%;margin-top:5px;border:1px solid #86799c;border-radius:8px;font:inherit;padding:10px}
+[contenteditable]{min-height:110px}output{color:#9874ed}button{font:inherit}
+</style>
+<h1>Проверка полей ConText</h1>
+<p>Только синтетические данные. Страница работает локально, без отправки и сохранения текста.</p>
+<label>Одна строка <input autocomplete="off"></label>
+<label>Несколько строк <textarea rows="4" autocomplete="off"></textarea></label>
+<section>Форматированный текст <div contenteditable="true" spellcheck="false"></div></section>
+<label>Имитация чата <input id="chat" autocomplete="off"></label>
+<output id="result"></output> <button id="clear" type="button">Сбросить счётчики</button>
+<script>
+let down=0,up=0,repeat=0;
+const result=document.querySelector('#result'), chat=document.querySelector('#chat');
+function paint(){ result.textContent='Enter ↓ '+down+'   ↑ '+up+'   Повторы '+repeat; }
+for(const type of ['keydown','keyup']) chat.addEventListener(type,e=>{
+ if(e.key==='Enter'||e.code==='NumpadEnter'){
+   e.preventDefault(); if(e.repeat)repeat++;
+   if(type==='keydown'){down++;chat.value=''}else up++;
+   paint();
+ }
+});
+document.querySelector('#clear').onclick=()=>{down=up=repeat=0;paint()};paint();
+</script></html>

@@ -1,0 +1,710 @@
+using System.Runtime.InteropServices;
+using System.Windows.Threading;
+using System.Windows.Automation;
+using System.Diagnostics;
+using static ConText.Native;
+
+namespace ConText;
+
+internal sealed class Engine : IDisposable
+{
+    readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
+    readonly Hook keyboard, mouse;
+    readonly EventProc change;
+    readonly MenuGate gate = new();
+    readonly KeyTranslator translator = new();
+    readonly ClipboardLease clip;
+    internal void RenderClipboard(uint format) => clip.Render(format);
+    readonly nint owner;
+    readonly Thread thread;
+    readonly ManualResetEventSlim started = new();
+    readonly Dictionary<int, Action> actions = [];
+    Dispatcher pump = null!;
+    DispatcherTimer defer = null!;
+    SectionPopup? menu;
+    Target menuTarget, current;
+    Hit? group;
+    long menuStamp, revision, last, configuration, lastCharacter;
+    (Target target, Hit hit, long stamp, long start)? pending;
+    nint keyHandle, mouseHandle, focusHandle, foregroundHandle, layout;
+    int posted, faulted;
+    bool retiring, processing, excluded;
+    uint filterPid;
+    volatile bool suspended, disposed;
+    readonly InstantSlot instant = new();
+    TaskCompletionSource? release;
+    bool busy;
+    (Target target, Hit hit, long stamp, long start, bool tracked)? next;
+    Task<bool>? passwordCheck;
+    Catalog catalog = new(new Library());
+    Catalog inputCatalog = new(new Library());
+    Matcher matcher = new(new Catalog(new Library()));
+    Preferences prefs = new(), inputPrefs = new();
+    public event Action<Entry>? Completed;
+    public event Action<string>? Warning;
+    public event Action? Disabled;
+    public Func<string, string[], string?> Prompt = null!;
+    public Action<Target> Quick = null!;
+    public Action Toggle = null!;
+
+    public Engine(nint hwnd)
+    {
+        owner = hwnd; clip = new(hwnd);
+        keyboard = Keyboard; mouse = Mouse; change = Changed;
+        thread = new Thread(Run) { IsBackground = true, Name = "ConText input" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!started.Wait(TimeSpan.FromSeconds(5)) || pump == null || faulted != 0)
+            throw new InvalidOperationException("Не запущен поток ввода.");
+    }
+    void Run()
+    {
+        try
+        {
+            pump = Dispatcher.CurrentDispatcher;
+            defer = new DispatcherTimer(DispatcherPriority.Input);
+            defer.Tick += (_, _) =>
+            {
+                defer.Stop();
+                if (pending is not { } p) return;
+                pending = null;
+                if (!Fresh(p.stamp)) return;
+                matcher.Reset();
+                Post(() => Insert(p.target, p.hit, p.stamp, p.start));
+            };
+            started.Set();
+            Dispatcher.Run();
+        }
+        catch (Exception ex) { Fail(ex); }
+        finally
+        {
+            Unhook();
+            GC.KeepAlive(keyboard); GC.KeepAlive(mouse); GC.KeepAlive(change);
+        }
+    }
+    bool Fresh(long stamp) => !disposed && !suspended && stamp == Interlocked.Read(ref revision);
+    void Fail(Exception ex)
+    {
+        if (Interlocked.Exchange(ref faulted, 1) != 0) return;
+        suspended = true;
+        Interlocked.Increment(ref revision);
+        TraceLog.Fault("hook", ex);
+        try
+        {
+            if (pump != null && !pump.HasShutdownStarted) pump.BeginInvoke(DispatcherPriority.Send, Unhook);
+            if (!ui.HasShutdownStarted) ui.BeginInvoke(DispatcherPriority.Send, () =>
+            {
+                if (disposed) return;
+                Disabled?.Invoke();
+                Warning?.Invoke("Распознавание остановлено. Проверьте диагностику и перезапустите ConText.");
+            });
+        }
+        catch (Exception failure) { TraceLog.Fault("disable", failure); }
+    }
+    // Backpressure applies only to expansions/menu commands, never to ordinary typing.
+    bool Post(Action action)
+    {
+        if (disposed || ui.HasShutdownStarted) return false;
+        if (Interlocked.Increment(ref posted) > 32)
+        {
+            Interlocked.Decrement(ref posted);
+            Fail(new InvalidOperationException("Queue limit"));
+            return false;
+        }
+        ui.BeginInvoke(DispatcherPriority.Send, () =>
+        {
+            try { if (!disposed && faulted == 0) action(); }
+            catch (Exception ex) { Fail(ex); }
+            finally { Interlocked.Decrement(ref posted); }
+        });
+        return true;
+    }
+    void Changed(nint hook, uint evt, nint w, int obj, int child, uint tid, uint time)
+    {
+        try
+        {
+            if (disposed || suspended) return;
+            if (evt == 3 || w == current.Focus || w == Current().Focus)
+            {
+                Invalidate();
+                if (evt == 3) UpdateFilter();
+            }
+        }
+        catch (Exception ex) { Fail(ex); }
+    }
+    void UpdateFilter()
+    {
+        // WinEvent notification / configuration only. No process lookups on a keystroke.
+        var t = Current(); filterPid = t.Pid;
+        if (!t.Valid || (inputPrefs.Exclusions.Length == 0 && inputPrefs.Games.Length == 0)) { excluded = false; return; }
+        string path = t.ProcessPath();
+        excluded = path.Length == 0 || Matches(path, inputPrefs.Games) || Matches(path, inputPrefs.Exclusions);
+    }
+    void Invalidate()
+    {
+        matcher.Reset();
+        instant.Take();
+        Interlocked.Exchange(ref release, null)?.TrySetResult();
+        pending = null;
+        long before = Interlocked.Increment(ref revision) - 1;
+        if (gate.Open)
+        {
+            gate.Close();
+            Post(() => { if (menuStamp <= before) Finish(null); });
+        }
+    }
+    void Finish(Entry? choice)
+    {
+        if (group == null) return;
+        var parent = group; group = null;
+        menu?.Hide();
+        long stamp = menuStamp;
+        var target = menuTarget;
+        if (!Fresh(stamp)) return;
+        pump.BeginInvoke(DispatcherPriority.Send, () =>
+        {
+            if (!Fresh(stamp)) return;
+            gate.Close(); matcher.Reset();
+            if (choice != null) Post(() => Insert(target, new(choice, parent.Delete, parent.Suffix), stamp));
+        });
+    }
+    void ShowMenu(Target target, Hit hit, long stamp, long start)
+    {
+        if (!Fresh(stamp)) return;
+        group = hit; menuTarget = target; menuStamp = stamp;
+        var rows = catalog.Menu(hit.Item.Id);
+        if (rows.Length == 0 || !target.Same || !Fresh(stamp) || target.Protected() ||
+            !Allowed(target, out _)) { Finish(null); return; }
+        menu ??= new SectionPopup { Finish = Finish };
+        menu.Open(target, rows);
+        if (group != null && Lab.Active) Lab.Signal(owner, 2);
+        TraceLog.Write("menu", group == null ? "cancel" : "open", since: start);
+    }
+    void Manual(Entry e)
+    {
+        var t = Current();
+        long stamp = Interlocked.Read(ref revision);
+        if (!e.Folder) { Insert(t, new(e, 0, ""), stamp); return; }
+        if (!t.Valid || !Fresh(stamp)) return;
+        long start = Stopwatch.GetTimestamp();
+        pump.BeginInvoke(DispatcherPriority.Send, () =>
+        {
+            if (!Fresh(stamp) || keyHandle == 0) return;
+            current = t;
+            gate.Show();
+            Post(() => ShowMenu(t, new(e, 0, ""), stamp, start));
+        });
+    }
+    public void Configure(Catalog data, Preferences settings, bool pause)
+    {
+        if (disposed) return;
+        bool changed = !ReferenceEquals(data, catalog);
+        if (changed) formats.Clear();
+        prefs = settings; catalog = data;
+        bool active = !pause && (Lab.PassThrough || settings.Hook && data.Library.Items.Any(i =>
+            (i.Keys.Length > 0 || i.Folder && i.Hotkey.Length > 0) && data.Active(i)));
+        long version = Interlocked.Increment(ref configuration);
+        suspended = true;
+        Interlocked.Increment(ref revision);
+        group = null; menu?.Hide();
+        var index = active && !Lab.PassThrough ? new Matcher(data) : null;
+        if (faulted == 0)
+        {
+            pump.BeginInvoke(DispatcherPriority.Send, () =>
+            {
+                try
+                {
+                    if (disposed || faulted != 0 || version != Interlocked.Read(ref configuration)) return;
+                    Invalidate();
+                    if (index != null) matcher = index;
+                    inputCatalog = data; inputPrefs = settings;
+                    defer.Interval = TimeSpan.FromMilliseconds(settings.PrefixDelay);
+                    retiring = false;
+                    if (!active)
+                    {
+                        if (gate.Held) retiring = true;
+                        else Unhook();
+                    }
+                    else if (keyHandle == 0) Install();
+                    UpdateFilter();
+                    suspended = pause || faulted != 0 || version != Interlocked.Read(ref configuration);
+                    if (Lab.Active && faulted == 0) Lab.Signal(owner, 1);
+                }
+                catch (Exception ex) { Fail(ex); }
+            });
+        }
+        if (active && !Lab.PassThrough && menu == null && data.Library.Items.Any(i => i.Folder && (i.Keys.Length > 0 || i.Hotkey != "")))
+        {
+            menu = new SectionPopup { Finish = Finish };
+            ui.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+            {
+                if (!disposed && group == null) menu.Prepare();
+            });
+        }
+        if (changed && active && !Lab.PassThrough && Lab.Stage == "full")
+        {
+            // Warm the rich-text converter on one small static template at idle.
+            // Never evaluate variables or read the clipboard speculatively.
+            ui.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+            {
+                if (disposed || version != Interlocked.Read(ref configuration) || busy) return;
+                var first = data.Library.Items.FirstOrDefault(e => !e.Folder && data.Active(e)
+                    && e.Mode != ContentMode.Plain && e.Paste != Paste.Unicode
+                    && (e.Paste == Paste.Clipboard || settings.Method != Paste.Unicode)
+                    && e.Html is { Length: > 0 and <= 8192 } && e.Text.Length <= 8192 && !e.Text.Contains("{{"));
+                if (first == null) return;
+                try { Format(first, ""); }
+                catch (Exception ex) { TraceLog.Fault("warm-format", ex); }
+            });
+        }
+        ClearKeys();
+        void Bind(string key, Action action)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return;
+            int id = 100 + actions.Count;
+            if (!TryKey(key, out uint mods, out uint vk) || !RegisterHotKey(owner, id, mods | 0x4000, vk))
+            {
+                Warning?.Invoke("Недоступно сочетание " + key); return;
+            }
+            actions.Add(id, action);
+        }
+        if (Lab.NoHook || Lab.PassThrough || Lab.Active) return;
+        Bind(settings.SearchKey, () => Quick(Current())); Bind(settings.PauseKey, Toggle);
+        if (!pause) foreach (var e in data.Library.Items.Where(i => (!i.Folder || settings.Hook) && data.Active(i) && i.Hotkey.Length > 0))
+            Bind(e.Hotkey, () => Manual(e));
+    }
+    public static bool TryKey(string value, out uint mods, out uint vk)
+    {
+        mods = vk = 0;
+        try
+        {
+            var gesture = (KeyGesture)new KeyGestureConverter().ConvertFromInvariantString(value)!;
+            mods = (uint)gesture.Modifiers; vk = (uint)KeyInterop.VirtualKeyFromKey(gesture.Key);
+            return vk != 0 && mods != 0;
+        }
+        catch (Exception ex) { TraceLog.Fault("gesture", ex); return false; }
+    }
+    public void Hotkey(int id) { if (actions.TryGetValue(id, out var a)) a(); }
+    void ClearKeys() { foreach (var id in actions.Keys) UnregisterHotKey(owner, id); actions.Clear(); }
+    void Install()
+    {
+        var module = GetModuleHandle(null);
+        // Warm the managed path before time-sensitive low-level callbacks start.
+        System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(keyboard);
+        System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(mouse);
+        translator.Start();
+        if (!Lab.PassThrough)
+        {
+            // Exercise the configured index without dispatching a match.
+            matcher.Feed('a'); matcher.Reset();
+            gate.Handle(0, false);
+            if (Lab.Stage != "decode") translator.TryRead(65, 30, GetKeyboardLayout(0), out _);
+            translator.Start();
+        }
+        void Check(nint handle, string id)
+        {
+            int error = handle == 0 ? Marshal.GetLastPInvokeError() : 0;
+            TraceLog.Write(id, "install", error);
+            if (handle == 0) throw new System.ComponentModel.Win32Exception(error);
+        }
+        keyHandle = SetWindowsHookEx(13, keyboard, module, 0);
+        Check(keyHandle, "WH_KEYBOARD_LL");
+        if (Lab.PassThrough) return;
+        mouseHandle = SetWindowsHookEx(14, mouse, module, 0);
+        Check(mouseHandle, "WH_MOUSE_LL");
+        focusHandle = SetWinEventHook(0x8005, 0x8005, 0, change, 0, 0, 0);
+        Check(focusHandle, "focus");
+        foregroundHandle = SetWinEventHook(3, 3, 0, change, 0, 0, 0);
+        Check(foregroundHandle, "foreground");
+    }
+    void Unhook()
+    {
+        void Remove(ref nint h, string name, bool events = false)
+        {
+            if (h == 0) return;
+            bool ok = events ? UnhookWinEvent(h) : UnhookWindowsHookEx(h);
+            TraceLog.Write(name, ok ? "removed" : "remove-failed", ok ? 0 : Marshal.GetLastPInvokeError());
+            if (ok) h = 0;
+            else { suspended = true; Fail(new InvalidOperationException("Unhook")); }
+        }
+        Remove(ref keyHandle, "WH_KEYBOARD_LL");
+        Remove(ref mouseHandle, "WH_MOUSE_LL");
+        Remove(ref focusHandle, "focus", true);
+        Remove(ref foregroundHandle, "foreground", true);
+        gate.Reset(); retiring = false;
+    }
+    nint Mouse(int n, nuint w, nint l)
+    {
+        try
+        {
+            if (n == 0 && l != 0 && !suspended && w is 513 or 516 or 519 or 523)
+            {
+                if (gate.Open)
+                {
+                    var point = new System.Drawing.Point(Marshal.ReadInt32(l), Marshal.ReadInt32(l, 4));
+                    long stamp = Interlocked.Read(ref revision);
+                    Post(() =>
+                    {
+                        if (Fresh(stamp) && menu?.ContainsPoint(point) != true)
+                        {
+                            Finish(null);
+                            pump.BeginInvoke(DispatcherPriority.Send, () => { if (Fresh(stamp)) Invalidate(); });
+                        }
+                    });
+                }
+                else Invalidate();
+            }
+        }
+        catch (Exception ex) { Fail(ex); }
+        return CallNextHookEx(0, n, w, l);
+    }
+    nint Keyboard(int n, nuint w, nint l)
+    {
+        if (n != 0 || l == 0 || w is not (256 or 257 or 260 or 261) || processing || disposed || Lab.PassThrough)
+            return CallNextHookEx(0, n, w, l);
+        long start = TraceLog.Enabled ? Stopwatch.GetTimestamp() : 0;
+        processing = true;
+        try
+        {
+            var key = Marshal.PtrToStructure<KeyboardData>(l);
+            bool down = w is 256 or 260;
+            if (key.Injected && !(Lab.Active && key.extra == Lab.Synthetic && Lab.Alive))
+            {
+                if ((uint)key.extra == OwnInput)
+                {
+                    if (key.extra != OwnInput && instant.Suppress(key.extra, Interlocked.Read(ref revision))) return 1;
+                }
+                else if (down && !suspended) Invalidate();
+            }
+            else if (key.vkCode <= 255 && HandleKey((int)key.vkCode, key.scanCode, down, key.Extended)) return 1;
+        }
+        catch (Exception ex) { Fail(ex); }
+        finally { processing = false; if (start != 0) TraceLog.Callback(start); }
+        return CallNextHookEx(0, n, w, l);
+    }
+    bool HandleKey(int vk, uint scan, bool down, bool extended)
+    {
+        if (Lab.Stage is "decode" or "idle") return false;
+        if (suspended || retiring || faulted != 0)
+        {
+            if (!gate.Held) return false;
+            gate.Close();
+            bool consumed = gate.Handle(vk, down, extended) == Command.Consume;
+            if (retiring && !gate.Held) pump.BeginInvoke(DispatcherPriority.Send, () => { if (retiring) Unhook(); });
+            return consumed;
+        }
+        if (vk is 20 or 144) translator.Toggle(vk, down);
+        if (!down && vk is 16 or 17 or 18 or 91 or 92 or >= 160 and <= 165)
+            Interlocked.Exchange(ref release, null)?.TrySetResult();
+        if (gate.Open && down && (vk is 13 or 27 or 38 or 40 or 9) && !current.Same)
+        {
+            Invalidate();
+            if (vk == 13) { gate.BlockUntilUp(vk, extended); return true; }
+        }
+        // Printable dismissals pass through ProcessKey, which already checks focus and layout.
+        var cmd = gate.Handle(vk, down, extended);
+        if (cmd != Command.Pass)
+        {
+            if (cmd == Command.Consume) return true;
+            // A printable key dismisses the menu but may complete a longer alias
+            // (e.g. aText section "промо" followed by the template digit "1").
+            if (cmd != Command.Dismiss) matcher.Reset();
+            long stamp = Interlocked.Read(ref revision);
+            Post(() =>
+            {
+                if (menuStamp != stamp) return;
+                if (!Fresh(stamp)) { Finish(null); return; }
+                if (cmd == Command.Commit) menu?.Commit();
+                else if (cmd is Command.Previous or Command.Next) menu?.Move(cmd == Command.Next ? 1 : -1);
+                else Finish(null);
+            });
+            if (cmd != Command.Dismiss) return true;
+        }
+        return down && !gate.Open && ProcessKey(vk, scan, extended);
+    }
+    bool ProcessKey(int key, uint scan, bool extended)
+    {
+        if (key is 16 or 160 or 161) return false;
+        var lastHit = instant.Take();
+        var previous = pending;
+        pending = null;
+        if (previous != null) defer.Stop();
+        long stamp = Interlocked.Increment(ref revision);
+        if (Down(17) || Down(18) || Down(91) || Down(92) || key is 17 or 18 or 20 or 27 or >= 33 and <= 40 or 45 or 46 or 91 or 92 or >= 112 and <= 135 or 144 or >= 162 and <= 165)
+        {
+            matcher.Reset(); return false;
+        }
+        var target = Current();
+        if (!target.Valid || (inputPrefs.Exclusions.Length != 0 || inputPrefs.Games.Length != 0) &&
+            (filterPid != target.Pid || excluded)) { matcher.Reset(); return false; }
+        var lang = GetKeyboardLayout(target.Thread);
+        long now = Environment.TickCount64;
+        if (target != current || lang != layout || now - last > 12000)
+        {
+            matcher.Reset(); previous = null; lastHit = null;
+        }
+        current = target; layout = lang; last = now;
+        if (key == 8) { matcher.Back(); return false; }
+        if (!translator.TryRead(key, scan, lang, out char c)) { matcher.Reset(); return false; }
+        if (Lab.Stage == "translate") return false;
+        long start = Stopwatch.GetTimestamp();
+        bool burst = lastCharacter != 0 && Stopwatch.GetElapsedTime(lastCharacter, start).TotalMilliseconds < 10;
+        lastCharacter = start;
+        var hit = key == 32 && c == ' ' && lastHit != null ? InstantSlot.WithSpace(lastHit) : null;
+        hit ??= matcher.Feed(c, previous?.hit);
+        if (hit == null) return false;
+        TraceLog.Write("matcher", hit.Item.Folder ? "group" : "hit", since: start);
+        if (Lab.Stage == "match" || !Fresh(stamp)) return false;
+        if (hit.Item.Folder)
+        {
+            if (inputCatalog.Menu(hit.Item.Id).Length == 0) return false;
+            gate.Show();
+            if (!Post(() => ShowMenu(target, hit, stamp, start))) { gate.Close(); return false; }
+        }
+        else if (hit.MayContinue)
+        {
+            pending = (target, hit, stamp, start);
+            defer.Start();
+        }
+        else
+        {
+            bool tracked = hit.Item.Trigger == Trigger.Instant && hit.Suffix.Length == 0 && hit.Delete < 256;
+            if (tracked) instant.Offer(hit);
+            if (!Post(() => DispatchHit(target, hit, stamp, start, tracked, burst)))
+            {
+                if (tracked) instant.Claim(hit);
+                return false;
+            }
+        }
+        if (hit.Item.Trigger == Trigger.Instant) return false;
+        gate.BlockUntilUp(key, extended);
+        return true;
+    }
+    async void DispatchHit(Target target, Hit hit, long stamp, long start, bool tracked, bool burst)
+    {
+        // With simultaneous keydowns the next physical space can still be
+        // in the input queue. Give just that burst one chance to drain.
+        // Ordinary typing and the space-confirmed hit go straight through.
+        if (tracked && burst && Fresh(stamp))
+        {
+            int remaining = 5 - (int)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (remaining > 0) await Task.Delay(remaining);
+        }
+        if (Fresh(stamp)) Insert(target, hit, stamp, start, tracked);
+    }
+    static bool Matches(string path, string rules) => rules.Split(['\n', '\r', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+        .Any(v => v.Equals(path, StringComparison.OrdinalIgnoreCase) || v.Equals(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) || v.Equals(Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase));
+    public bool Game(string path) => Matches(path, prefs.Games);
+    bool Allowed(Target target, out string path)
+    {
+        path = "";
+        if (prefs.Games.Length == 0 && prefs.Exclusions.Length == 0 && prefs.Profiles.Length == 0) return true;
+        path = target.ProcessPath();
+        return path.Length > 0 && !Game(path) && !Matches(path, prefs.Exclusions);
+    }
+    // Cache only static sanitized formats on the UI thread, never fields, variables or clipboard contents.
+    readonly Dictionary<(Guid Id, string Suffix), (string Html, string? Rtf)> formats = [];
+    (string Html, string? Rtf) Format(Entry e, string suffix)
+    {
+        var key = (e.Id, suffix);
+        if (formats.TryGetValue(key, out var cached)) return cached;
+        string html = SafeMarkup.Clean(e.Html!) + (suffix == "\r\n" ? "<br>" : System.Net.WebUtility.HtmlEncode(suffix));
+        string? rtf = null;
+        try { rtf = RichBody.ToRtf(html); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { TraceLog.Fault("RTF", ex); }
+        if (html.Length + (rtf?.Length ?? 0) <= 65536)
+        {
+            if (formats.Count == 32) formats.Remove(formats.Keys.First());
+            formats[key] = (html, rtf);
+        }
+        return (html, rtf);
+    }
+    async Task<bool> SafeField(Target target)
+    {
+        if (!target.Same || target.Protected(out bool standard)) return false;
+        if (standard) return true;
+        // Don't queue more UIA work behind a provider that stopped responding.
+        if (passwordCheck is { IsCompleted: false }) return false;
+        passwordCheck = Task.Run(() =>
+        {
+            try
+            {
+                // Ask UIA for the property with the focused element, in one provider round trip.
+                var request = new CacheRequest { AutomationElementMode = AutomationElementMode.None, TreeScope = TreeScope.Element };
+                request.Add(AutomationElement.IsPasswordProperty);
+                using var scope = request.Activate();
+                var field = AutomationElement.FocusedElement;
+                return field != null && field.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, true) is false && target.Same;
+            }
+            catch (Exception ex) { TraceLog.Fault("UIA", ex); return false; }
+        });
+        try { return await passwordCheck.WaitAsync(TimeSpan.FromMilliseconds(400)); }
+        catch (TimeoutException) { TraceLog.Write("UIA", "timeout"); return false; }
+    }
+    // Key-up wakes the dispatcher immediately. A timeout also covers a lost
+    // key-up or a hotkey-only configuration without an installed hook.
+    async Task<bool> WaitForRelease(long stamp)
+    {
+        long deadline = Environment.TickCount64 + 900;
+        while (Fresh(stamp))
+        {
+            int left = (int)(deadline - Environment.TickCount64);
+            if (left <= 0) return false;
+            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref release, signal);
+            try
+            {
+                if (!Modifiers()) return Fresh(stamp);
+                await Task.WhenAny(signal.Task, Task.Delay(Math.Min(left, 32)));
+            }
+            finally { Interlocked.CompareExchange(ref release, null, signal); }
+            // WH_KEYBOARD_LL fires just before the asynchronous key state changes.
+            if (!Modifiers()) return Fresh(stamp);
+            if (signal.Task.IsCompleted) await Task.Yield();
+        }
+        return false;
+    }
+    public async void Insert(Target target, Hit hit, long? stamp = null, long start = 0, bool tracked = false)
+    {
+        if (disposed || suspended || !target.Valid) { TraceLog.Write("insert", "inactive-or-focus"); return; }
+        stamp ??= Interlocked.Read(ref revision);
+        if (busy)
+        {
+            if (Fresh(stamp.Value)) next = (target, hit, stamp.Value, start, tracked);
+            TraceLog.Write("insert", "busy"); return;
+        }
+        busy = true;
+        if (start == 0) start = Stopwatch.GetTimestamp();
+        TraceLog.Write("insert", "start", since: start);
+        string outcome = "stale";
+        try
+        {
+            var e = hit.Item;
+            async ValueTask<(bool Accepted, bool PasteQueued)> Submit(string? value, int left, Func<bool> check)
+            {
+                var packet = tracked ? instant.Start(hit, stamp.Value) : null;
+                try
+                {
+                    bool accepted = SendChecked(target, hit.Delete, value, left, check,
+                        () => Fresh(stamp.Value), out bool queued, packet?.Tag ?? OwnInput);
+                    if (packet != null && (accepted || queued))
+                    {
+                        // Usually the hook has answered before SendInput returns.
+                        // No retries on a missing hook, a partial batch or a timeout.
+                        try
+                        {
+                            if (!await packet.Started.Task.WaitAsync(TimeSpan.FromMilliseconds(180)))
+                                return (false, false);
+                        }
+                        catch (TimeoutException) { TraceLog.Write("insert", "unconfirmed-batch"); }
+                    }
+                    return (accepted, queued);
+                }
+                finally { if (packet != null) instant.End(packet); }
+            }
+            void Complete(bool accepted)
+            {
+                outcome = accepted ? "accepted" : "cancelled";
+                if (disposed) return;
+                if (accepted) Completed?.Invoke(e);
+                else if (Valid()) Warning?.Invoke("Вставка отменена. Проверьте поле ввода и буфер обмена.");
+            }
+            bool Authorized() => Fresh(stamp.Value) && !target.Protected();
+            bool Valid() => target.Same && Authorized();
+            if (!Fresh(stamp.Value)) return;
+            if (!Allowed(target, out string path)) { outcome = "excluded"; return; }
+            var method = e.Paste == Paste.Auto ? prefs.Method : e.Paste;
+            if (prefs.Profiles.Length != 0)
+            {
+                foreach (var line in prefs.Profiles.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var a = line.Split('=', 2, StringSplitOptions.TrimEntries);
+                    if (a.Length == 2 && Matches(path, a[0]) && Enum.TryParse<Paste>(a[1], true, out var mode)) method = mode;
+                }
+            }
+            bool dynamic = Variables.Dynamic(e.Text);
+            bool rich = method != Paste.Unicode && e.Mode != ContentMode.Plain && !dynamic && !string.IsNullOrWhiteSpace(e.Html);
+            // Short static Unicode in a standard edit needs no UIA or clipboard.
+            // Check the password style, modifiers and exact target at submission.
+            if (!dynamic && !rich && method != Paste.Clipboard && e.Text.Length > 0 &&
+                e.Text.Length + hit.Suffix.Length <= 128 && !Modifiers())
+            {
+                string plain = e.Text + hit.Suffix;
+                if (plain.AsSpan().IndexOfAny("\0\r\n\t") < 0)
+                {
+                    bool inspect = false;
+                    bool Standard()
+                    {
+                        if (!Fresh(stamp.Value) || target.Protected(out bool standard)) return false;
+                        inspect = !standard;
+                        return standard;
+                    }
+                    bool sent = (await Submit(plain, 0, Standard)).Accepted;
+                    if (!inspect) { Complete(sent); return; }
+                }
+            }
+            if (!await SafeField(target)) { outcome = "protected-or-unknown"; return; }
+            if (!Fresh(stamp.Value)) return;
+            bool asked = false;
+            if (dynamic && !Valid()) return;
+            var result = dynamic ? new Variables(catalog, (name, choices) =>
+            {
+                if (tracked)
+                {
+                    if (!instant.Claim(hit)) throw new OperationCanceledException();
+                    tracked = false;
+                }
+                asked = true;
+                return Prompt(name, choices);
+            }).Render(e) : new Rendered(e.Text, 0);
+            if (asked)
+            {
+                if (disposed || suspended || !SetForegroundWindow(target.Hwnd)) return;
+                await Task.Delay(95);
+                stamp = Interlocked.Read(ref revision);
+                if (!await SafeField(target)) return;
+            }
+            if (Modifiers() && (!await WaitForRelease(stamp.Value) || !Valid())) return;
+            string text = result.Text + hit.Suffix;
+            if (result.Text.Length == 0 || text.Contains('\0')) { outcome = "invalid-content"; return; }
+            (string? html, string? rtf) = rich ? Format(e, hit.Suffix) : (null, null);
+            bool multiline = text.IndexOfAny(['\n', '\r', '\t']) >= 0;
+            int left = result.Left > 0 ? result.Left + (hit.Suffix == "" ? 0 : 1) : 0;
+            if (left > 8000 || !Fresh(stamp.Value)) return;
+            bool useClipboard = method == Paste.Clipboard || rich || multiline || text.Length > 128;
+            bool ok = useClipboard
+                ? await clip.Paste(target, text, html, rtf, prefs.RestoreDelay, Valid, check => Submit(null, left, check))
+                : (await Submit(text, left, Authorized)).Accepted;
+            Complete(ok);
+        }
+        catch (OperationCanceledException) { outcome = "cancelled"; }
+        catch (Exception ex)
+        {
+            outcome = "failed";
+            TraceLog.Fault("insert", ex);
+            if (!disposed) Warning?.Invoke("Вставка отменена · " + ex.GetType().Name);
+        }
+        finally
+        {
+            if (tracked) instant.Claim(hit);
+            busy = false;
+            TraceLog.Write("insert", outcome, since: start);
+            if (next is { } queued)
+            {
+                next = null;
+                if (Fresh(queued.stamp)) Post(() => Insert(queued.target, queued.hit, queued.stamp, queued.start, queued.tracked));
+            }
+        }
+    }
+    public void Dispose()
+    {
+        if (disposed) return;
+        suspended = disposed = true;
+        Interlocked.Increment(ref revision);
+        ClearKeys();
+        pump.BeginInvokeShutdown(DispatcherPriority.Send);
+        menu?.Close(); clip.Dispose();
+        if (!thread.Join(500)) TraceLog.Write("hook", "shutdown-timeout");
+        started.Dispose();
+    }
+}

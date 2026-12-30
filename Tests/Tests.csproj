@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Core/Core.csproj"/></ItemGroup>
+  <ItemGroup><Using Include="ConText.Core"/><Compile Include="../App/SoundBank.cs" Link="SoundBank.cs"/><Compile Include="../App/Lab.cs"/><Compile Include="../App/InstantSlot.cs"/><Compile Include="../App/Native.cs"/><Compile Include="../App/TraceLog.cs"/><Compile Include="../App/Preferences.cs" Link="Preferences.cs"/></ItemGroup>
+</Project>

@@ -1,0 +1,176 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ConText.Core;
+
+public record Hit(Entry Item, int Delete, string Suffix, bool MayContinue = false);
+public sealed class Matcher
+{
+    sealed class Node
+    {
+        public Dictionary<char, Node>? Children;
+        public List<(Entry Item, int Delete)>? Matches;
+    }
+    readonly Node root = new(), forward = new();
+    readonly char[] buffer = new char[258];
+    int length, capacity;
+    public Matcher(Catalog catalog)
+    {
+        foreach (var e in catalog.Library.Items.Where(e => catalog.Active(e) && e.Trigger != Trigger.Hotkey))
+            foreach (var k in e.Keys.Where(k => k.Length > 0))
+            {
+                Add(k, e);
+                if (e.AnyLayout)
+                {
+                    const string en = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?";
+                    const string ru = "ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
+                    foreach (var (from, to) in new[] { (en, ru), (ru, en) })
+                    {
+                        var alias = new string(k.Select(c => from.IndexOf(c) is int ix && ix >= 0 ? to[ix] : c).ToArray());
+                        if (alias != k) Add(alias, e);
+                    }
+                }
+            }
+    }
+    // Both indexes use the original UTF-16 units. A different case must
+    // neither expand an entry nor delay one by creating a false prefix.
+    void Add(string key, Entry e)
+    {
+        capacity = Math.Max(capacity, key.Length + 1);
+        var next = forward;
+        foreach (var c in key)
+        {
+            var edge = next.Children ??= [];
+            if (!edge.TryGetValue(c, out var child)) edge[c] = child = new();
+            next = child;
+        }
+        var at = root;
+        for (int i = key.Length - 1; i >= 0; i--)
+        {
+            var c = key[i];
+            var edges = at.Children ??= [];
+            if (!edges.TryGetValue(c, out var child)) edges[c] = child = new();
+            at = child;
+        }
+        (at.Matches ??= []).Add((e, StringInfo.ParseCombiningCharacters(key).Length));
+    }
+    public void Reset() { Array.Clear(buffer, 0, length); length = 0; }
+    public void Back() { if (length > 0) buffer[--length] = '\0'; }
+    bool CanGrow(int start)
+    {
+        for (int j = 0; j <= start; j++)
+        {
+            var n = forward;
+            for (int i = j; i < length; i++)
+            {
+                if (n.Children == null || !n.Children.TryGetValue(buffer[i], out n)) break;
+                if (i == length - 1 && n.Children != null) return true;
+            }
+        }
+        return false;
+    }
+    Hit? Find(char? delimiter)
+    {
+        var n = root;
+        Hit? hit = null;
+        for (int j = length - 1; j >= 0; j--)
+        {
+            if (n.Children == null || !n.Children.TryGetValue(buffer[j], out n)) break;
+            if (n.Matches == null) continue;
+            foreach (var (item, delete) in n.Matches)
+            {
+                if (item.Boundary && j > 0 && (char.IsLetterOrDigit(buffer[j - 1]) || buffer[j - 1] == '_')) continue;
+                bool ok = item.Trigger switch
+                {
+                    Trigger.Instant => delimiter == null,
+                    Trigger.Enter => delimiter == '\r',
+                    Trigger.Tab => delimiter == '\t',
+                    Trigger.Space => delimiter == ' ',
+                    Trigger.Custom => delimiter != null && item.Delimiter.Length == 1 && item.Delimiter[0] == delimiter,
+                    _ => false
+                };
+                if (!ok) continue;
+                string suffix = item.Keep && delimiter != null ? (delimiter == '\r' ? "\r\n" : delimiter.ToString()!) : "";
+                hit = new(item, delete, suffix, delimiter == null && CanGrow(j)); break;
+            }
+        }
+        return hit;
+    }
+    // A physical space confirms a pending short key unless it starts a longer phrase.
+    // Let the space reach the target and replace it in the same batch, without swallowing input.
+    public Hit? Feed(char c, Hit? pending = null)
+    {
+        if (capacity == 0) return null;
+        var hit = Find(c);
+        if (hit == null && !char.IsControl(c))
+        {
+            if (length == capacity) { Array.Copy(buffer, 1, buffer, 0, --length); }
+            buffer[length++] = c;
+            hit = Find(null);
+            if (hit == null && c == ' ' && pending is { MayContinue: true, Delete: < 256 } && !CanGrow(length - 1))
+                hit = new(pending.Item, pending.Delete + 1, " ");
+        }
+        if (hit is { MayContinue: false } || char.IsControl(c)) Reset();
+        return hit;
+    }
+}
+public record Rendered(string Text, int Left);
+public sealed class Variables(Catalog catalog, Func<string, string[], string?> prompt)
+{
+    static readonly Regex Field = new(@"\{\{(date|time|clip|cursor|field|list|var|if|include)(?::([^{}]*))?\}\}", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(150));
+    readonly Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<Guid> chain = [];
+    int cursor = -1;
+    int budget = 1000;
+    readonly StringBuilder result = new();
+    public static bool Dynamic(string text) => text.Contains("{{") && Field.IsMatch(text);
+    public Rendered Render(Entry item)
+    {
+        Expand(item);
+        var text = result.ToString();
+        return new(text, cursor < 0 ? 0 : StringInfo.ParseCombiningCharacters(text[cursor..].Replace("\r\n", "\n")).Length);
+    }
+    void Append(string text)
+    {
+        if (text.Length + result.Length > 4_000_000) throw new InvalidDataException("Слишком длинный результат.");
+        result.Append(text);
+    }
+    void Expand(Entry e)
+    {
+        if (chain.Count >= 16 || !chain.Add(e.Id) || --budget < 0) throw new InvalidDataException("Цикл или слишком много вложений.");
+        var src = e.Text;
+        int index = 0;
+        foreach (Match m in Field.Matches(src))
+        {
+            Append(src[index..m.Index]); index = m.Index + m.Length;
+            var arg = m.Groups[2].Value;
+            var parts = arg.Split('|');
+            string name = parts[0], kind = m.Groups[1].Value;
+            switch (kind)
+            {
+                case "date":
+                case "time":
+                    if (arg.Length > 128) throw new InvalidDataException("Слишком длинный формат даты.");
+                    Append(DateTime.Now.ToString(arg.Length > 0 ? arg : kind == "date" ? "d" : "t")); break;
+                // Older libraries may contain this token. Never consult the
+                // clipboard for expansion, including nested and imported entries.
+                case "clip": break;
+                case "cursor": cursor = result.Length; break;
+                case "include":
+                    var nested = catalog.Library.Items.FirstOrDefault(x => !x.Folder && (x.Id.ToString() == arg || x.Title == arg));
+                    if (nested == null || !catalog.Active(nested)) throw new InvalidDataException("Вложенный шаблон недоступен.");
+                    Expand(nested); break;
+                case "if": Append(values.GetValueOrDefault(name) == parts.ElementAtOrDefault(1) ? parts.ElementAtOrDefault(2) ?? "" : parts.ElementAtOrDefault(3) ?? ""); break;
+                default:
+                    if (!values.TryGetValue(name, out var value))
+                    {
+                        value = kind == "var" && parts.Length > 1 ? parts[1] : prompt(name, kind == "list" ? parts[1..] : []) ?? throw new OperationCanceledException();
+                        values[name] = value;
+                    }
+                    Append(value); break;
+            }
+        }
+        Append(src[index..]); chain.Remove(e.Id);
+    }
+}

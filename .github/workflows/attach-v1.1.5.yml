@@ -7,7 +7,7 @@ permissions:
   contents: write
 jobs:
   upload:
-    if: github.repository == 'DeronsX/ConText' && github.event.before == '55ed1b642af7f1996d79a995608ec9e5d96e92a7'
+    if: github.repository == 'DeronsX/ConText' && github.event.before == 'b8eac33d86cc2770a41df5b7e7dbd5e69a8b21c7'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -17,10 +17,19 @@ jobs:
           persist-credentials: false
       - name: Verify previously tested files
         run: sha256sum --check --strict SHA256SUMS.txt
-      - name: Attach files to the existing draft without publishing
+      - name: Attach the verified files to the published release and check the downloads
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          set -eu
-          gh api repos/DeronsX/ConText/releases/504428597 | jq -e '.draft and .tag_name=="v1.1.5" and .target_commitish=="85bd4ac15b31519cb382b2e55df6f485403678a2"'
-          gh release upload v1.1.5 --repo DeronsX/ConText ConText-v1.1.5-Setup-win-x64.exe ConText-v1.1.5-Portable-win-x64.zip ConText-v1.1.5-Source.zip SHA256SUMS.txt
+          set -euo pipefail
+          repo=DeronsX/ConText
+          commit=85bd4ac15b31519cb382b2e55df6f485403678a2
+          test "$(gh api "repos/$repo/commits/v1.1.5" --jq .sha)" = "$commit"
+          gh api "repos/$repo/releases/tags/v1.1.5" | jq -e --arg sha "$commit" '
+            .id == 504428597 and .draft == false and .tag_name == "v1.1.5"
+            and .target_commitish == $sha and (.assets | length == 0)'
+          files=(ConText-v1.1.5-Setup-win-x64.exe ConText-v1.1.5-Portable-win-x64.zip ConText-v1.1.5-Source.zip SHA256SUMS.txt)
+          gh release upload v1.1.5 --repo "$repo" "${files[@]}"
+          gh release download v1.1.5 --repo "$repo" --dir "$RUNNER_TEMP/check"
+          for file in "${files[@]}"; do cmp "$file" "$RUNNER_TEMP/check/$file"; done

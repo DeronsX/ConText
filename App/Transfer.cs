@@ -21,12 +21,14 @@ public partial class MainWindow
             int folders = incoming.Items.Count(i => i.Folder);
             int groups = incoming.Items.Count(i => i.Folder && i.Keys.Length != 0);
             int aliases = incoming.Items.Count(i => !i.Folder && i.Keys.Length != 0);
+            int noKey = incoming.Items.Count(i => !i.Folder && i.Keys.Length == 0);
+            int empty = incoming.Items.Count(i => !i.Folder && string.IsNullOrWhiteSpace(i.Text));
             var seen = Lib.Items.SelectMany(e => e.Keys).ToHashSet(StringComparer.Ordinal);
             int dup = incoming.Items.Count(i => catalog.ById.ContainsKey(i.Id));
             int repeated = incoming.Items.Sum(i => i.Keys.Count(k => !seen.Add(k)));
             var keys = seen.Order(StringComparer.Ordinal).ToArray();
             int prefixes = keys.Zip(keys.Skip(1)).Count(pair => pair.Second.StartsWith(pair.First, StringComparison.Ordinal));
-            var msg = $"Разделов  {folders}  ·  С сокращением  {groups}\nШаблонов  {incoming.Items.Count - folders}  ·  С сокращениями  {aliases}\n\nПовторных UUID  {dup}\nСовпадающих сокращений  {repeated}\nОбщих префиксов  {prefixes}\nЗаписей с дополнительными полями  {AText.Unsupported(incoming)}\n\nСлужебные поля сохраняются. Перед импортом будет создана резервная копия.";
+            var msg = $"Разделов  {folders}  ·  С сокращением  {groups}\nШаблонов  {incoming.Items.Count - folders}  ·  С сокращениями  {aliases}\nБез сокращения  {noKey}  ·  Без текста  {empty}\n\nПовторных UUID  {dup}\nСовпадающих сокращений  {repeated}\nОбщих префиксов  {prefixes}\nЗаписей с дополнительными полями  {AText.Unsupported(incoming)}\n\nСлужебные поля сохраняются. Перед импортом будет создана резервная копия.";
             bool conflict = dup + repeated > 0;
             int choice = conflict ? Decide(this, "Импорт библиотеки", msg + "\nПри замене совпавшие сокращения перейдут к новым записям.", "Пропустить", "Заменить", "Создать копии", "Вручную", "Отмена") : Decide(this, "Импорт библиотеки", msg, "Импортировать", "Отмена");
             if (choice < 0 || choice > 3 || !conflict && choice != 0) return;

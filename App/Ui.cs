@@ -52,7 +52,8 @@ static class Ui
         SetBrush("Header", new LinearGradientBrush(C("Bg"), C("Deep"), 90));
         SetBrush("Folder", new LinearGradientBrush(C("Selected"), C("Bright"), 75));
         SetBrush("Halo", new RadialGradientBrush(Alpha("Bright", 60), Alpha("Bright", 0)));
-        R["Face"] = l.Font is "Inter" or "Manrope" ? new FontFamily(new Uri("pack://application:,,,/"), $"./Assets/#{l.Font}, Segoe UI, Segoe UI Emoji, ./Assets/#Noto Emoji") : new FontFamily(l.Font ?? "Segoe UI");
+        var family = l.Font == "Inter" ? "ConText UI" : l.Font;
+        R["Face"] = l.Font is "Inter" or "Manrope" ? new FontFamily(new Uri("pack://application:,,,/"), $"./Assets/#{family}, Segoe UI, Segoe UI Emoji, ./Assets/#Noto Emoji") : new FontFamily(l.Font ?? "Segoe UI");
         R["Size"] = Math.Clamp(l.Size, 11, 19);
         R["FieldHeight"] = Math.Max(36d, Math.Ceiling((double)R["Size"] * 1.5 + 14));
         R["Weight"] = FontWeight.FromOpenTypeWeight(Math.Clamp(l.Weight, 300, 800));

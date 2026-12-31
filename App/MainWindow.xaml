@@ -12,7 +12,7 @@
     <Viewbox Width="74" Height="43" Margin="0,0,-3,-3">
      <Path Fill="{DynamicResource Ink}" Data="F1 M 35,15 C46,5 42,2 34,6 C19,12 3,31 9,36 C15,41 36,27 45,19 L48,21 C37,31 14,49 4,39 C-6,28 18,5 34,1 C48,-3 50,7 40,17 Q36,21 35,15 Z M42,18 C48,11 56,15 53,21 Q58,22 63,17 C68,14 68,19 66,21 C81,9 83,14 76,23 Q70,32 88,20 L89,23 C77,35 65,32 70,24 L74,19 Q68,22 61,30 C58,33 54,31 56,28 L59,23 Q55,25 51,24 C44,36 32,32 36,24 Q38,20 42,18 Z M45,21 Q38,30 43,28 L48,23 Z M47,18 Q52,23 50,18 Z"/>
     </Viewbox>
-    <TextBlock Text="TEXT" Foreground="{DynamicResource Lilac}" FontFamily="./Assets/#Inter" FontSize="32" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-2,0,0"/>
+    <TextBlock Text="TEXT" Foreground="{DynamicResource Lilac}" FontFamily="./Assets/#ConText UI" FontSize="32" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-2,0,0"/>
     <Border Width="1" Height="21" Background="{DynamicResource Line}" Margin="20,0"/>
     <TextBlock Text="Библиотека шаблонов" FontSize="15" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
    </StackPanel>
@@ -95,7 +95,7 @@
   <Border Grid.Row="3" Background="{DynamicResource Header}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="30,0,29,0">
    <DockPanel VerticalAlignment="Center">
     <Image Source="Assets/Brand.png" Width="24" Height="24" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-    <TextBlock FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"><Run Text="ConText 1.1.5"/><Run Text="  by Derons" FontSize="11" FontWeight="Normal"/></TextBlock>
+    <TextBlock FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"><Run Text="ConText 1.2.0"/><Run Text="  by Derons" FontSize="11" FontWeight="Normal"/></TextBlock>
     <TextBlock Name="Counts" FontSize="13" DockPanel.Dock="Right" VerticalAlignment="Center"/>
     <Path DockPanel.Dock="Right" Data="M1,6 L10,1 20,6 10,11 Z M1,10 L10,15 20,10 M1,14 L10,19 20,14" Stroke="{DynamicResource Lilac}" StrokeThickness="1.5" VerticalAlignment="Center" Margin="10,0,18,0"/>
     <TextBlock Name="Notice" Margin="20,0" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>

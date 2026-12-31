@@ -32,6 +32,8 @@ internal sealed class Engine : IDisposable
     uint filterPid;
     volatile bool suspended, disposed;
     readonly InstantSlot instant = new();
+    // Single UI-thread producer. Maximum deletion pairs and one Ctrl+V.
+    readonly Input[] pasteBatch = new Input[Native.PasteCapacity];
     TaskCompletionSource? release;
     bool busy;
     (Target target, Hit hit, long stamp, long start, bool tracked)? next;
@@ -61,6 +63,14 @@ internal sealed class Engine : IDisposable
     {
         try
         {
+            // Prioritize only the short-lived work in the hook message loop.
+            // Leave UI, rendering, SQLite, conversion and clipboard I/O at normal priority.
+            if (Environment.ProcessorCount > 1)
+            {
+                try { Thread.CurrentThread.Priority = ThreadPriority.AboveNormal; }
+                catch (ThreadStateException ex) { TraceLog.Fault("input-priority", ex); }
+            }
+            TraceLog.Write("input-priority", Thread.CurrentThread.Priority.ToString());
             pump = Dispatcher.CurrentDispatcher;
             defer = new DispatcherTimer(DispatcherPriority.Input);
             defer.Tick += (_, _) =>
@@ -143,6 +153,7 @@ internal sealed class Engine : IDisposable
     void Invalidate()
     {
         matcher.Reset();
+        lastCharacter = 0;
         instant.Take();
         Interlocked.Exchange(ref release, null)?.TrySetResult();
         pending = null;
@@ -441,14 +452,15 @@ internal sealed class Engine : IDisposable
         long now = Environment.TickCount64;
         if (target != current || lang != layout || now - last > 12000)
         {
-            matcher.Reset(); previous = null; lastHit = null;
+            matcher.Reset(); previous = null; lastHit = null; lastCharacter = 0;
         }
         current = target; layout = lang; last = now;
         if (key == 8) { matcher.Back(); return false; }
         if (!translator.TryRead(key, scan, lang, out char c)) { matcher.Reset(); return false; }
         if (Lab.Stage == "translate") return false;
         long start = Stopwatch.GetTimestamp();
-        bool burst = lastCharacter != 0 && Stopwatch.GetElapsedTime(lastCharacter, start).TotalMilliseconds < 10;
+        double gap = lastCharacter == 0 ? -1 : Stopwatch.GetElapsedTime(lastCharacter, start).TotalMilliseconds;
+        bool burst = gap is >= 0 and < 10;
         lastCharacter = start;
         var hit = key == 32 && c == ' ' && lastHit != null ? InstantSlot.WithSpace(lastHit) : null;
         hit ??= matcher.Feed(c, previous?.hit);
@@ -464,6 +476,7 @@ internal sealed class Engine : IDisposable
         else if (hit.MayContinue)
         {
             pending = (target, hit, stamp, start);
+            defer.Interval = TimeSpan.FromMilliseconds(inputPrefs.ContinuationDelay(hit.Delete > 1 ? gap : -1));
             defer.Start();
         }
         else
@@ -586,7 +599,7 @@ internal sealed class Engine : IDisposable
                 try
                 {
                     bool accepted = SendChecked(target, hit.Delete, value, left, check,
-                        () => Fresh(stamp.Value), out bool queued, packet?.Tag ?? OwnInput);
+                        () => Fresh(stamp.Value), out bool queued, packet?.Tag ?? OwnInput, pasteBatch);
                     if (packet != null && (accepted || queued))
                     {
                         // Usually the hook has answered before SendInput returns.
@@ -624,25 +637,6 @@ internal sealed class Engine : IDisposable
             }
             bool dynamic = Variables.Dynamic(e.Text);
             bool rich = method != Paste.Unicode && e.Mode != ContentMode.Plain && !dynamic && !string.IsNullOrWhiteSpace(e.Html);
-            // Short static Unicode in a standard edit needs no UIA or clipboard.
-            // Check the password style, modifiers and exact target at submission.
-            if (!dynamic && !rich && method != Paste.Clipboard && e.Text.Length > 0 &&
-                e.Text.Length + hit.Suffix.Length <= 128 && !Modifiers())
-            {
-                string plain = e.Text + hit.Suffix;
-                if (plain.AsSpan().IndexOfAny("\0\r\n\t") < 0)
-                {
-                    bool inspect = false;
-                    bool Standard()
-                    {
-                        if (!Fresh(stamp.Value) || target.Protected(out bool standard)) return false;
-                        inspect = !standard;
-                        return standard;
-                    }
-                    bool sent = (await Submit(plain, 0, Standard)).Accepted;
-                    if (!inspect) { Complete(sent); return; }
-                }
-            }
             if (!await SafeField(target)) { outcome = "protected-or-unknown"; return; }
             if (!Fresh(stamp.Value)) return;
             bool asked = false;
@@ -671,7 +665,9 @@ internal sealed class Engine : IDisposable
             bool multiline = text.IndexOfAny(['\n', '\r', '\t']) >= 0;
             int left = result.Left > 0 ? result.Left + (hit.Suffix == "" ? 0 : 1) : 0;
             if (left > 8000 || !Fresh(stamp.Value)) return;
-            bool useClipboard = method == Paste.Clipboard || rich || multiline || text.Length > 128;
+            // Automatic expansion always publishes one complete payload. Only
+            // an explicit Unicode profile may request per-character packets.
+            bool useClipboard = method != Paste.Unicode || multiline || text.Length > 128;
             bool ok = useClipboard
                 ? await clip.Paste(target, text, html, rtf, prefs.RestoreDelay, Valid, check => Submit(null, left, check))
                 : (await Submit(text, left, Authorized)).Accepted;

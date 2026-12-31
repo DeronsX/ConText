@@ -29,9 +29,32 @@ try
             Console.WriteLine($"Import {sw.Elapsed.TotalMilliseconds:F2} ms");
             var folders = data.Items.Where(i => i.Folder).ToList();
             var snippets = data.Items.Where(i => !i.Folder).ToList();
-            Check(folders.Count(i => i.Keys.Length == 1) == 11, "aText field 14 candidates");
-            Check(initial.Length == 212777 && folders.Count == 34 && folders.Count(i => i.Parent == null) == 30 && snippets.Count == 379, "real aText structure");
-            Check(snippets.Count(i => i.Html == null) == 308 && snippets.Count(i => i.Html != null) == 71 && snippets.Count(i => i.Keys.Length == 0) == 11 && snippets.Count(i => JsonNode.Parse(i.Source!)!["4"] == null) == 2, "real aText types and optional fields");
+            static IEnumerable<JsonObject> Nodes(JsonArray list)
+            {
+                foreach (var node in list)
+                {
+                    var o = node!.AsObject();
+                    yield return o;
+                    if ((int?)o["99"] == 1 && o["13"] is JsonArray kids)
+                        foreach (var child in Nodes(kids)) yield return child;
+                }
+            }
+            var source = Nodes(initial.Data).ToArray();
+            var raw = source.Where(o => (int?)o["99"] != 1).ToArray();
+            var menus = source.Where(o => (int?)o["99"] == 1 && o["14"] is JsonValue v &&
+                v.TryGetValue<string>(out var value) && value.Length is > 0 and <= 256).ToArray();
+            int aliases = raw.Sum(o => (o["1"] as JsonArray)?.Count ?? 0);
+            Check(folders.Count(i => i.Keys.Length == 1) == menus.Length, "aText field 14 candidates");
+            Check(data.Items.Count == source.Length && folders.Count == source.Length - raw.Length &&
+                snippets.Count == raw.Length && data.Items.Count(e => e.Parent == null) == initial.Data.Count,
+                "input and library have identical structure");
+            Check(raw.Zip(snippets).All(pair =>
+                pair.Second.Id == Guid.Parse((string)pair.First["0"]!) &&
+                pair.Second.Html == (string?)pair.First["5"] &&
+                pair.Second.Text == AText.Body((string?)pair.First["4"], (string?)pair.First["5"]) &&
+                pair.Second.Keys.SequenceEqual((pair.First["1"] as JsonArray ?? []).Select(x => (string)x!))),
+                "all aText bodies, HTML and shortcuts match source records");
+            Console.WriteLine($"Folders {folders.Count}, templates {snippets.Count}, menu shortcuts {menus.Length}, template shortcuts {aliases}");
             var realCatalog = new Catalog(data);
             var realMatcher = new Matcher(realCatalog);
             int count = 0;
@@ -42,7 +65,7 @@ try
                 if (hit?.Item.Id != e.Id || (e.Folder && realCatalog.Menu(e.Id).Length == 0)) throw new Exception("unreachable imported alias");
                 count++;
             }
-            Check(count == 379, "11 folder + 368 template aliases resolve to correct UUID, including overlaps");
+            Check(count == menus.Length + aliases, "every imported shortcut resolves to its UUID including overlaps");
             store.Save(data);
             var output = AText.Export(store.Load());
             var again = AText.Import(output);
@@ -203,7 +226,26 @@ void Storage()
 
 void VerifyInput()
 {
+    var reserved = new ConText.Native.Input[ConText.Native.PasteCapacity];
+    foreach (int n in new[] { 256, 0, 9, 1 })
+    {
+        var packet = ConText.Native.BuildBatch(n, null, 0, 77, reserved, out int count);
+        Check(ReferenceEquals(packet, reserved) && count == 2*n + 4 &&
+            packet.Take(count).SequenceEqual(ConText.Native.Batch(n, null, 0, 77)),
+            $"bounded paste batch {n}, no stale tail");
+    }
+    var pace = new ConText.Preferences();
+    Check(pace.ContinuationDelay(25) == 120 && pace.ContinuationDelay(185) > 240 &&
+        pace.ContinuationDelay(400) == 400 && pace.ContinuationDelay(1000) == 120, "adaptive delay respects typing cadence and idle gap");
+    pace.AdaptivePrefix = false;
+    Check(pace.ContinuationDelay(220) == pace.PrefixDelay, "explicit fixed prefix delay");
     ConText.Native.CheckAbi();
+    foreach (string name in new[] { "Edit", "RichEditD2DPT", "RICHEDITD2D", "RichEdit50W", "WindowsForms10.EDIT.app.0" })
+        Check(ConText.Native.NativeEdit(name, 0x50000004, out var known) && known &&
+            !ConText.Native.NativeEdit(name, 0x50000024, out _) && !ConText.Native.NativeEdit(name, 0x50000804, out _),
+            $"edit class {name} permits normal input and rejects password/read-only");
+    Check(ConText.Native.NativeEdit("CustomRichEditD2DPT", 4, out var custom) && !custom,
+        "unknown controls still require UI Automation");
     Check(true, "Win64 offsets INPUT, KEYBDINPUT, KBDLLHOOKSTRUCT and GUITHREADINFO");
     var gate = new MenuGate();
     for (int i = 0; i < 1000; i++)

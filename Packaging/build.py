@@ -27,10 +27,10 @@ for f in reversed(allfiles):
     path=str(f.relative_to(folder)).replace('/','\\')
     if f.is_dir():lines.append(f'RMDir "$INSTDIR\\{path}"')
 (out/'files.nsh').write_text('\n'.join(lines),encoding='utf-8-sig')
-archive=out/'ConText-v1.1.5-Portable-win-x64.zip'
+archive=out/'ConText-v1.2.0-Portable-win-x64.zip'
 with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     for f in allfiles:z.write(f,f.relative_to(out))
 with zipfile.ZipFile(archive) as z:assert z.testzip() is None
 run("makensis",'-V2' if os.name!='nt' else '/V2','Packaging/ConText.nsi')
-for f in [archive,out/'ConText-v1.1.5-Setup-win-x64.exe',folder/'ConText.exe']:
+for f in [archive,out/'ConText-v1.2.0-Setup-win-x64.exe',folder/'ConText.exe']:
     print(f.name, f.stat().st_size,hashlib.sha256(f.read_bytes()).hexdigest())

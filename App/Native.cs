@@ -90,6 +90,17 @@ internal static class Native
     }
     internal static bool Down(int key) => GetAsyncKeyState(key) < 0;
     internal static bool Modifiers() => Down(16) || Down(17) || Down(18) || Down(91) || Down(92);
+    // Windows 11 Notepad uses RichEditD2DPT. It has the native RichEdit
+    // style contract even when its UI Automation provider is unavailable.
+    internal static bool NativeEdit(string name, int style, out bool standard)
+    {
+        if (name.StartsWith("WindowsForms10.", StringComparison.OrdinalIgnoreCase))
+            name = name.Split('.')[1];
+        standard = name.ToUpperInvariant() is "EDIT" or "RICHEDIT" or "RICHEDIT20W" or
+            "RICHEDIT50W" or "RICHEDITD2DPT" or "RICHEDITD2D";
+        const int Password = 0x20, ReadOnly = 0x800;
+        return (style & Password) == 0 && (!standard || (style & ReadOnly) == 0);
+    }
     internal readonly record struct Target(nint Hwnd, nint Focus, uint Thread, uint Pid)
     {
         public bool Valid => Hwnd != 0 && Focus != 0 && Thread != 0 && Pid != 0 && Pid != Environment.ProcessId && Lab.Allows(Hwnd, Pid);
@@ -103,11 +114,8 @@ internal static class Native
             string name = s.ToString();
             if (!name.Contains("Edit", StringComparison.OrdinalIgnoreCase)) return false;
             int style = GetWindowLongW(Focus, -16);
-            if ((style == 0 && Marshal.GetLastPInvokeError() != 0) || (style & 32) != 0) return true;
-            if (name.StartsWith("WindowsForms10.", StringComparison.OrdinalIgnoreCase))
-                name = name.Split('.')[1];
-            standard = name.ToUpperInvariant() is "EDIT" or "RICHEDIT" or "RICHEDIT20W" or "RICHEDIT50W";
-            return false;
+            if (style == 0 && Marshal.GetLastPInvokeError() != 0) return true;
+            return !NativeEdit(name, style, out standard);
         }
         public string ProcessPath()
         {
@@ -127,12 +135,17 @@ internal static class Native
         return tid != 0 && GetGUIThreadInfo(tid, ref g) && g.focus != 0 && g.active == w &&
             GetForegroundWindow() == w ? new(w, g.focus, tid, pid) : default;
     }
+    internal const int PasteCapacity = 2 * (256 + 2);
     // Enter and Tab are never replayed as virtual keys.
     internal static Input[] Batch(int delete, string? unicode, int left, nuint tag = OwnInput)
+        => BuildBatch(delete, unicode, left, tag, null, out _);
+    internal static Input[] BuildBatch(int delete, string? unicode, int left, nuint tag, Input[]? scratch, out int count)
     {
+        count = 0;
         if (delete is < 0 or > 256 || left is < 0 or > 8000 || unicode?.Length > 8000 ||
             unicode?.IndexOfAny(['\r','\n','\t']) >= 0) return [];
-        var batch = new Input[2 * (delete + (unicode?.Length ?? 2) + left)];
+        count = 2 * (delete + (unicode?.Length ?? 2) + left);
+        var batch = unicode == null && scratch != null && scratch.Length >= count ? scratch : new Input[count];
         int pos = 0;
         void Key(ushort vk, uint flags = 0, ushort scan = 0) => batch[pos++] = new()
         {
@@ -149,17 +162,17 @@ internal static class Native
     internal static bool Send(Target t, int delete, string? unicode, int left, Func<bool> valid, out bool pasteQueued) =>
         SendChecked(t, delete, unicode, left, valid, null, out pasteQueued);
     internal static bool SendChecked(Target t, int delete, string? unicode, int left, Func<bool> valid,
-        Func<bool>? commit, out bool pasteQueued, nuint tag = OwnInput)
+        Func<bool>? commit, out bool pasteQueued, nuint tag = OwnInput, Input[]? scratch = null)
     {
         pasteQueued = false;
-        var batch = Batch(delete, unicode, left, tag);
-        if (batch.Length == 0 || !valid() || Modifiers() || !t.Same || commit?.Invoke() == false) return false;
-        uint sent = SendInput((uint)batch.Length, batch, Marshal.SizeOf<Input>());
+        var batch = BuildBatch(delete, unicode, left, tag, scratch, out int count);
+        if (count == 0 || !valid() || Modifiers() || !t.Same || commit?.Invoke() == false) return false;
+        uint sent = SendInput((uint)count, batch, Marshal.SizeOf<Input>());
         int error = Marshal.GetLastPInvokeError();
         // Even a partial batch can include V-down after the deletion pairs and Ctrl-down.
         pasteQueued = unicode == null && sent >= delete * 2 + 2;
-        TraceLog.Write("SendInput", sent == batch.Length ? "accepted" : sent == 0 ? "rejected" : "partial", error);
+        TraceLog.Write("SendInput", sent == count ? "accepted" : sent == 0 ? "rejected" : "partial", error);
         // Never repeat a partially accepted batch (in particular its Backspaces).
-        return sent == batch.Length;
+        return sent == count;
     }
 }

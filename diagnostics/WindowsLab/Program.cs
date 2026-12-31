@@ -266,10 +266,14 @@ internal sealed class LabWindow : Form, IMessageFilter
     async Task WaitFor(Func<bool> done, CancellationToken token)
     {
         var timer = Stopwatch.StartNew();
-        while (!done())
+        // A target can receive the entire text before Ctrl-up in the same
+        // Ctrl+V batch. Wait without sending input until modifiers are up.
+        // Always abort immediately if the test no longer owns focus.
+        while (true)
         {
             token.ThrowIfCancellationRequested();
-            if (!FocusedChat()) throw new OperationCanceledException();
+            if (!OwnsChat()) throw new OperationCanceledException();
+            if (done() && FocusedChat()) return;
             if (timer.ElapsedMilliseconds > 1700) throw new TimeoutException();
             await Task.Delay(10, token);
         }
@@ -319,6 +323,8 @@ internal sealed class LabWindow : Form, IMessageFilter
                 throw;
             }
             finally { chat.TextChanged -= Received; menu = false; }
+            // A paste raises TextChanged before Windows finishes the batch.
+            await WaitFor(() => true, token);
             // Let the receiver drain trailing key-ups outside the measured interval.
             if (category is "rich" or "rich-space" || prefix.Length != 0)
             {
@@ -352,10 +358,10 @@ internal sealed class LabWindow : Form, IMessageFilter
         replacements += 5;
         chat.Clear();
         SendKeysChecked("ZZB", token);
-        await Task.Delay(350, token);
-        if (!FocusedChat() || pasteCount != 0 || !chat.Text.Equals("zzb", StringComparison.OrdinalIgnoreCase)
+        await Task.Delay(550, token);
+        if (!FocusedChat() || pasteCount != 5 || !chat.Text.Equals("zzb", StringComparison.OrdinalIgnoreCase)
             || Clipboard.GetText() != original) throw new InvalidOperationException();
-        Log("clipboard plain, legacy and imported exact, token-only abbreviation preserved, no Ctrl+V");
+        Log("clipboard plain, legacy and imported exact, token-only abbreviation preserved, one paste per answer");
         foreach (int delay in new[] { 0, 650, 1200 })
         {
             readDelay = delay; pasteCount = 0;

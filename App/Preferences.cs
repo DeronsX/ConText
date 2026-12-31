@@ -24,6 +24,14 @@ public sealed class Preferences
     public bool Hook { get; set; } = true;
     public bool Sounds { get; set; } = true;
     public int PrefixDelay { get; set; } = 120;
+    public bool AdaptivePrefix { get; set; } = true;
+    internal int ContinuationDelay(double gapMs)
+    {
+        // Only called when a real longer shortcut exists. Avoid taking an
+        // inter-word pause as the cadence of the current abbreviation.
+        if (!AdaptivePrefix || gapMs <= 0 || gapMs > 650) return PrefixDelay;
+        return Math.Max(PrefixDelay, Math.Min(400, (int)Math.Ceiling(gapMs * 1.5 + 20)));
+    }
     public int Volume { get; set; } = 20;
     public int RestoreDelay { get; set; } = 320;
     public string SearchKey { get; set; } = "Ctrl+Shift+Space";

@@ -65,7 +65,7 @@ internal sealed class SectionPopup
         var pt = Native.Caret(target);
         var area = System.Windows.Forms.Screen.FromPoint(pt).WorkingArea;
         var scale = VisualTreeHelper.GetDpi(list).DpiScaleX;
-        int h = (int)Math.Ceiling((Math.Min(7, items.Length) * Math.Max(35, list.FontSize * 1.6 + 12) + 8) * scale);
+        int h = (int)Math.Ceiling((Math.Min(7, items.Length) * Math.Max(36, Math.Ceiling(list.FontSize * 1.55) + 13) + 8) * scale);
         int width = (int)Math.Round(294 * scale);
         int x = Math.Max(area.Left, Math.Min(area.Right - width, pt.X));
         int y = pt.Y + h + 6 > area.Bottom ? Math.Max(area.Top, pt.Y - h - 20) : pt.Y + 6;

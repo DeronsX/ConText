@@ -48,7 +48,8 @@ public partial class MainWindow
                     Add(Check("Распознавать сокращения во всех приложениях", cfg.Hook, b => cfg.Hook = b),
                     Field("Способ вставки", Combo(methods, methods[(int)cfg.Method], v => cfg.Method = (Paste)Array.IndexOf(methods, v))),
                     Num("Ожидание продолжения сокращения, мс", cfg.PrefixDelay, 60, 500, v => cfg.PrefixDelay = (int)v, 10),
-                    Label("Только если есть более длинное сокращение с таким же началом. Пробел завершает ввод сразу.", "Muted", 13).Gap(bottom: 10),
+                    Check("Учитывать скорость набора при общем начале сокращений", cfg.AdaptivePrefix, v => cfg.AdaptivePrefix = v),
+                    Label("Только для совпадающих начал. При медленном наборе пауза может увеличиться до 400 мс. Пробел подтверждает выбор сразу.", "Muted", 13).Gap(bottom: 10),
                     Num("Возвращать буфер через, мс", cfg.RestoreDelay, 50, 2500, v => cfg.RestoreDelay = (int)v, 10),
                     Label("Для новых шаблонов", "Lilac").Gap(top: 10, bottom: 8),
                     Field("Активация", Combo(activations, activations[(int)cfg.Trigger], v => cfg.Trigger = (Trigger)Array.IndexOf(activations, v))),
@@ -124,7 +125,7 @@ public partial class MainWindow
                     }
                     break;
                 case 9:
-                    var version = Label("ConText 1.1.5");
+                    var version = Label("ConText 1.2.0");
                     version.Inlines.Add(new System.Windows.Documents.Run("  by Derons") { FontSize = 11, FontWeight = FontWeights.Normal, Foreground = BrushOf("Muted") });
                     Add(Line(version, Label("  ·  Windows x64", "Muted", 13)).Gap(bottom: 16),
                         Label("Текстовые шаблоны и автоподстановка\nОфлайн, без телеметрии.\n\nCtrl+N   Создать шаблон\nCtrl+F   Найти\nCtrl+S   Сохранить\nCtrl+D   Дублировать\n\nЛицензии находятся в папке Licenses."));

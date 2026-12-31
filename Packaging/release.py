@@ -83,7 +83,7 @@ def release():
     notes = ROOT / "Packaging" / "releases" / (tag + ".md")
     check(notes.is_file(), "Missing " + str(notes))
 
-    check(ET.parse(ROOT/"App/app.manifest").find("assemblyIdentity").get("version") == version + ".0", "Manifest version mismatch")
+    check(ET.parse(ROOT/"App/app.manifest").find("{*}assemblyIdentity").get("version") == version + ".0", "Manifest version mismatch")
     nsi = (ROOT/"Packaging/ConText.nsi").read_text(encoding="utf-8")
     check(f"VIProductVersion {version}.0" in nsi and f'"DisplayVersion" "{version}"' in nsi, "Setup version mismatch")
     def preflight():

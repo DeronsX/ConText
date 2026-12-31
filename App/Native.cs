@@ -137,6 +137,22 @@ internal static class Native
     }
     internal const int PasteCapacity = 2 * (256 + 2);
     // Enter and Tab are never replayed as virtual keys.
+    internal static void ReplayPaste(Target target, int key, bool shift)
+    {
+        static Input Key(int vk, bool up = false) => new()
+        {
+            type = 1, key = new() { vk = (ushort)vk, flags = (up ? 2u : 0u) | (vk == 45 ? 1u : 0u), extra = OwnInput }
+        };
+        Input[] batch = key == 45
+            ? [Key(16), Key(45), Key(45,true), Key(16,true)]
+            : shift ? [Key(17), Key(16), Key(86), Key(86,true), Key(16,true), Key(17,true)]
+            : Batch(0, null, 0);
+        if (target.Same && !Modifiers())
+        {
+            uint sent = SendInput((uint)batch.Length, batch, Marshal.SizeOf<Input>());
+            TraceLog.Write("manual-paste", sent == batch.Length ? "accepted" : "partial");
+        }
+    }
     internal static Input[] Batch(int delete, string? unicode, int left, nuint tag = OwnInput)
         => BuildBatch(delete, unicode, left, tag, null, out _);
     internal static Input[] BuildBatch(int delete, string? unicode, int left, nuint tag, Input[]? scratch, out int count)

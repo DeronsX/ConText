@@ -151,11 +151,11 @@ internal sealed class LabWindow : Form, IMessageFilter
         chat.SelectedText = value;
     }
     int readDelay, pasteCount;
-    bool ignorePaste;
+    bool ignorePaste, manualCheck;
     public bool PreFilterMessage(ref Message m)
     {
         if (m.HWnd == chat.Handle && m.Msg == 256 && m.WParam == 86 && input != null &&
-            clipboardTest && (ModifierKeys & Keys.Control) != 0)
+            !manualCheck && clipboardTest && (ModifierKeys & Keys.Control) != 0)
         {
             pasteCount++;
             if (!IsClipboardFormatAvailable(lease) || !IsClipboardFormatAvailable(exclude) ||
@@ -409,6 +409,29 @@ internal sealed class LabWindow : Form, IMessageFilter
             chat.Text = value; chat.SelectAll(); chat.Copy(); chat.Clear();
             if (Clipboard.GetText() != value) throw new InvalidOperationException();
         }
+        async Task VerifyManualPaste(string expected)
+        {
+            if (!FocusedChat()) throw new OperationCanceledException();
+            chat.Clear();
+            manualCheck = true;
+            try
+            {
+                Input[] events = [
+                    new() { type = 1, vk = 17, extra = 0x4C414231 },
+                    new() { type = 1, vk = 86, extra = 0x4C414231 },
+                    new() { type = 1, vk = 86, flags = 2, extra = 0x4C414231 },
+                    new() { type = 1, vk = 17, flags = 2, extra = 0x4C414231 }];
+                token.ThrowIfCancellationRequested();
+                if (!FocusedChat() || SendInput(4, events, Marshal.SizeOf<Input>()) != 4)
+                    throw new InvalidOperationException();
+                injected += 4;
+                await WaitFor(() => chat.Text == expected, token);
+                await Task.Delay(50, token);
+                if (chat.Text != expected) throw new InvalidOperationException();
+                Log("manual Ctrl+V exact once");
+            }
+            finally { manualCheck = false; }
+        }
         await Measure("empty", "ZZX", "OK", 1, token);
         replacements++;
         var cleanup = Stopwatch.StartNew();
@@ -499,7 +522,11 @@ internal sealed class LabWindow : Form, IMessageFilter
             Log("clipboard original restored after anonymous read");
             await Measure("anonymous", "ZZR", "Тест", 1, token);
             replacements++;
+            await VerifyManualPaste(original);
+            await Measure("anonymous", "ZZR", "Тест", 1, token);
+            replacements++;
             Copy(newer);
+            await VerifyManualPaste(newer);
             await Task.Delay(3250, token);
         }
         finally { anonymousRead = false; }

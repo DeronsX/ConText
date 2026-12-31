@@ -4,7 +4,7 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 Name "ConText 1.3.0"
-OutFile "../out/ConText-v1.3.0-Setup-win-x64.exe"
+OutFile "..\out\ConText-v1.3.0-Setup-win-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\ConText"
 InstallDirRegKey HKCU "Software\ConText" "Path"
 SetCompressor /SOLID lzma
@@ -14,8 +14,8 @@ VIAddVersionKey "ProductName" "ConText"
 VIAddVersionKey "FileDescription" "Установка ConText x64"
 VIAddVersionKey "FileVersion" "1.3.0"
 VIAddVersionKey "LegalCopyright" "ConText"
-!define MUI_ICON "../App/Assets/ConText.ico"
-!define MUI_UNICON "../App/Assets/ConText.ico"
+!define MUI_ICON "..\App\Assets\ConText.ico"
+!define MUI_UNICON "..\App\Assets\ConText.ico"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
@@ -77,7 +77,7 @@ Section "Uninstall"
   DeleteRegValue HKCU "${RUNKEY}" "ConText"
   DeleteRegKey HKCU "${ARP}"
   DeleteRegKey HKCU "Software\ConText"
-  !include "../out/files.nsh"
+  !include "..\out\files.nsh"
   Delete "$INSTDIR\installed.flag"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

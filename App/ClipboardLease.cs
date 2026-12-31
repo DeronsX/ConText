@@ -59,16 +59,33 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
     bool disposed, marked;
     Task<SnapshotData?>? reading;
     volatile Publication? current;
+    // Remain published until CloseClipboard has finished the restoration.
+    // A recipient can show the replacement before the dispatcher runs again.
+    volatile bool published;
+    internal bool Published => published;
+    internal async Task<bool> ReturnUserCopy(Func<bool> valid)
+    {
+        var observed = current;
+        for (int attempt = 0; attempt < 16 && !disposed && valid(); attempt++)
+        {
+            if (!published) return true;
+            if (current != observed) return false;
+            observed?.Read.TrySetResult();
+            if (Restore()) { token++; return !published; }
+            await Task.Delay(Math.Min(128, 4 << Math.Min(5,attempt)));
+        }
+        return false;
+    }
 
     // From the input thread only enqueue work. No clipboard I/O or waiting
     // inside a hook. Bind each request to the exact publication it observed.
-    public void UserActivity(Func<Action,bool> post, bool switching, bool paste = false)
+    public void UserActivity(Func<Action,bool> post, bool switching)
     {
         if (current is not { } observed) return;
         post(() =>
         {
             if (disposed || current != observed || !observed.Sent ||
-                (!switching && !paste && !observed.CanReplace)) return;
+                (!switching && !observed.CanReplace)) return;
             if (switching && observed.Window == GetForegroundWindow()) return;
             observed.CanReplace = true;
             observed.Read.TrySetResult();
@@ -219,7 +236,7 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
         }
         if (!reuse)
         {
-            current = null; saved = null;
+            current = null; saved = null; published = false;
             uint expected = GetClipboardSequenceNumber();
             CloseClipboard();
             reading = ReadAsync();
@@ -240,6 +257,7 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
             {
                 if (!valid() || !target.Same || !EmptyClipboard()) return false;
                 emptied = true;
+                published = true;
                 ticket = ++token;
                 current?.Pending.Clear();
                 current = item;
@@ -283,7 +301,10 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
                 try { await item.Read.Task.WaitAsync(TimeSpan.FromSeconds(3)); }
                 catch (TimeoutException) { if (token == ticket) TraceLog.Write("clipboard", "unconfirmed-read"); }
                 if (ticket != token || disposed) return;
-                if (delay > 0) await Task.Delay(delay);
+                // Let the recipient close all formats and complete an immediate
+                // copy before competing for OpenClipboard. This is after paste,
+                // never a delay on text insertion or an explicit user paste.
+                await Task.Delay(Math.Max(12, delay));
             }
             // Opening the clipboard can fail while the recipient is still
             // reading. Back off without blocking input. Stop on supersession.
@@ -316,7 +337,11 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
             if (ok) saved = null;
             return ok;
         }
-        finally { CloseClipboard(); }
+        finally
+        {
+            CloseClipboard();
+            if (saved == null) published = false;
+        }
     }
     public void Dispose()
     {

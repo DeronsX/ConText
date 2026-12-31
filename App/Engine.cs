@@ -393,6 +393,18 @@ internal sealed class Engine : IDisposable
         finally { processing = false; if (start != 0) TraceLog.Callback(start); }
         return CallNextHookEx(0, n, w, l);
     }
+    async void ManualPaste(Target destination, long request, int key, bool shift)
+    {
+        bool Valid() => Fresh(request) && destination.Same;
+        try
+        {
+            if (!await clip.ReturnUserCopy(Valid) || !Valid()) return;
+            if (Modifiers() && !await WaitForRelease(request)) return;
+            if (!Valid() || clip.Published || Modifiers()) return;
+            ReplayPaste(destination, key, shift);
+        }
+        catch (Exception ex) { TraceLog.Fault("manual-paste", ex); }
+    }
     bool HandleKey(int vk, uint scan, bool down, bool extended)
     {
         if (Lab.Stage is "decode" or "idle") return false;
@@ -406,8 +418,23 @@ internal sealed class Engine : IDisposable
         }
         if (down && vk is 17 or 162 or 163 or 16 or 160 or 161)
             clip.UserActivity(Post, false);
-        if (down && ((vk == 86 && Down(17)) || (vk == 45 && Down(16))))
-            clip.UserActivity(Post, false, paste: true);
+        if (down && clip.Published && !gate.Held && !gate.Open &&
+            ((vk == 86 && Down(17)) || (vk == 45 && Down(16) && !Down(17))) &&
+            !Down(18) && !Down(91) && !Down(92))
+        {
+            // Never pass a physical paste through while a temporary template
+            // is still public. The UI thread restores and replays it once.
+            var destination = Current();
+            if (destination.Valid)
+            {
+                bool shift = Down(16);
+                Invalidate();
+                long request = Interlocked.Read(ref revision);
+                gate.BlockUntilUp(vk, extended);
+                Post(() => ManualPaste(destination, request, vk, shift));
+                return true;
+            }
+        }
         if (vk is 20 or 144) translator.Toggle(vk, down);
         if (!down && vk is 16 or 17 or 18 or 91 or 92 or >= 160 and <= 165)
             Interlocked.Exchange(ref release, null)?.TrySetResult();

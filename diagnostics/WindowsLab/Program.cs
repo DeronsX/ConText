@@ -301,7 +301,7 @@ internal sealed class LabWindow : Form, IMessageFilter
     bool OwnsChat() => GetForegroundWindow() == Handle && GetFocus() == chat.Handle && child is { HasExited:false }
         && IsChild(main, child);
     bool FocusedChat() => OwnsChat() && !new[] {16,17,18,91,92}.Any(k => GetAsyncKeyState(k) < 0);
-    void SendKeysChecked(string keys, CancellationToken token, bool extended = false, bool shift = false)
+    void SendKeysChecked(string keys, CancellationToken token, bool extended = false, bool shift = false, int arrowRepeat = 1)
     {
         var batch = new List<Input>();
         void Shift(bool down) => batch.Add(new Input { type = 1, vk = 160, flags = down ? 0u : 2u, extra = 0x4C414231 });
@@ -310,7 +310,7 @@ internal sealed class LabWindow : Form, IMessageFilter
         foreach (char vk in keys)
         {
             if (held && vk == 32) { Shift(false); held = false; }
-            int repeat = vk == 13 ? 4 : 1;
+            int repeat = vk == 13 ? 4 : (vk == (char)38 || vk == (char)40) ? arrowRepeat : 1;
             for (int i = 0; i <= repeat; i++) batch.Add(new Input
             {
                 type = 1, vk = vk, flags = (extended ? 1u : 0) | (i == repeat ? 2u : 0), extra = 0x4C414231
@@ -597,6 +597,16 @@ internal sealed class LabWindow : Form, IMessageFilter
                         throw;
                     }
                     choices++;
+                }
+                foreach (var test in new[] { (Key: Keys.Down, Count: 11), (Key: Keys.Up, Count: 9) })
+                {
+                    menu = false; chat.Clear(); SendKeysChecked("ZZG", token);
+                    await WaitFor(() => menu && chat.TextLength == 3, token);
+                    SendKeysChecked(((char)test.Key).ToString(), token, extended:true, arrowRepeat:test.Count);
+                    await Task.Delay(90, token);
+                    SendKeysChecked("\r", token);
+                    await WaitFor(() => chat.Text == "Two", token);
+                    Log($"typematic {test.Key} PASS");
                 }
                 await Task.Delay(250, token);
                 state.Text = "Проверка отклика";

@@ -96,6 +96,15 @@ void RunMatcher()
 {
     var gate = new MenuGate(); gate.Show();
     Check(gate.Handle(40, true) == Command.Next && gate.Handle(40, false) == Command.Consume, "navigation isolated");
+    foreach (int arrow in new[] {38,40})
+    {
+        Command expected = arrow == 38 ? Command.Previous : Command.Next;
+        Check(Enumerable.Range(0, 128).All(_ => gate.Handle(arrow,true,true) == expected) &&
+            gate.Handle(arrow,false,true) == Command.Consume && !gate.Held, "typematic navigation " + arrow);
+        gate.Handle(arrow,true); gate.Close(); gate.Show();
+        Check(gate.Handle(arrow,true) == Command.Consume && gate.Handle(arrow,false) == Command.Consume &&
+            !gate.Held, "held arrow cannot repeat into a new menu " + arrow);
+    }
     Check(gate.Handle(13, true) == Command.Commit && Enumerable.Range(1, 150).All(i => gate.Handle(13, true) == Command.Consume) && gate.Handle(13, false) == Command.Consume && gate.Handle(13, true) == Command.Pass, "Enter / keypad VK_RETURN held and released");
     gate.Show(); Check(gate.Handle(27, true) == Command.Cancel && gate.Handle(27, false) == Command.Consume && !gate.Open, "escape without insertion");
     var folder = new Entry { Folder = true, Keys = ["!grp"], Hotkey = "Ctrl+Alt+G" };

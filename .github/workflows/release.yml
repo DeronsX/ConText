@@ -43,6 +43,26 @@ jobs:
             choco install nsis --version=3.11 --force --allow-downgrade --no-progress -y
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+          # The official Windows distribution can omit amd64 stubs. Use
+          # the matching 3.11 x64 payload only in the runner's private copy.
+          if (!(Test-Path "$nsis\Stubs\zlib-amd64-unicode")) {
+            $temp = Join-Path $env:RUNNER_TEMP 'nsis-payload'
+            New-Item -ItemType Directory -Path $temp | Out-Null
+            Push-Location $temp
+            Invoke-WebRequest 'https://deb.debian.org/debian/pool/main/n/nsis/nsis-common_3.11-1_all.deb' -OutFile 'payload.deb'
+            if ((Get-FileHash payload.deb).Hash -ne '103a3284c1a5356efa0aba90fdfc391c3cde8e7df8726377cef0f98471584047') { throw 'Unexpected NSIS download' }
+            7z e payload.deb data.tar.xz -y
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            tar -xf data.tar.xz
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Copy-Item $nsis "$temp\NSIS" -Recurse
+            $nsis = "$temp\NSIS"
+            Copy-Item '.\usr\share\nsis\Stubs\*amd64-unicode' "$nsis\Stubs" -Force
+            Copy-Item '.\usr\share\nsis\Plugins\amd64-unicode' "$nsis\Plugins" -Recurse -Force
+            Pop-Location
+          }
+          if (!(Test-Path "$nsis\Stubs\zlib-amd64-unicode")) { throw 'Missing x64 NSIS stub' }
+          "NSISDIR=$nsis" >> $env:GITHUB_ENV
           $nsis >> $env:GITHUB_PATH
       - name: Run tests and build portable package and installer
         run: python Packaging/build.py

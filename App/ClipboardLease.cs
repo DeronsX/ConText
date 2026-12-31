@@ -304,7 +304,7 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
                 // Let the recipient close all formats and complete an immediate
                 // copy before competing for OpenClipboard. This is after paste,
                 // never a delay on text insertion or an explicit user paste.
-                await Task.Delay(Math.Max(12, delay));
+                await Task.Delay(Math.Max(48, delay));
             }
             // Opening the clipboard can fail while the recipient is still
             // reading. Back off without blocking input. Stop on supersession.
@@ -323,6 +323,16 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
     bool Restore()
     {
         if (saved == null) return true;
+        // A user copy may still have the clipboard open. Don't compete for
+        // the lock if our publication is already gone.
+        if (published && GetClipboardOwner() != owner)
+        {
+            current = null;
+            saved = null;
+            published = false;
+            TraceLog.Write("clipboard", "new-owner-or-sequence");
+            return true;
+        }
         if (!OpenClipboard(owner)) return false;
         try
         {

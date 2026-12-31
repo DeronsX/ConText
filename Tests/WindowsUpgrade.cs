@@ -7,6 +7,8 @@ using System.Runtime.Versioning;
 [SupportedOSPlatform("windows")]
 internal static class WindowsUpgrade
 {
+    [DllImport("kernel32.dll", ExactSpelling=true)]
+    static extern bool GetExitCodeProcess(Microsoft.Win32.SafeHandles.SafeProcessHandle process, out uint code);
     [DllImport("user32.dll", ExactSpelling=true)]
     static extern bool PostMessageW(nint hwnd, uint msg, nint w, nint l);
     static Process Start(string dir, params string[] args)
@@ -23,7 +25,11 @@ internal static class WindowsUpgrade
         if (!SpinWait.SpinUntil(() => { p.Refresh(); return p.MainWindowHandle != 0; }, 30000))
             throw new IOException("Test window did not start");
         // Exercise the app's own graceful shutdown handler on this HWND only.
-        if (!PostMessageW(p.MainWindowHandle, 0x0016, 1, 0) || !p.WaitForExit(20000) || p.ExitCode != 0)
+        // A process discovered by PID was launched by the worker, not this
+        // test. Keep its handle open until we've checked the exit status.
+        var handle = p.SafeHandle;
+        if (!PostMessageW(p.MainWindowHandle, 0x0016, 1, 0) || !p.WaitForExit(20000) ||
+            !GetExitCodeProcess(handle, out uint code) || code != 0)
             throw new IOException("Test shutdown failed");
     }
     public static void Verify(string temp, string zip, string version, Action<bool,string> check)

@@ -1,0 +1,45 @@
+name: Attach checked ConText 1.2.0 files
+on:
+  push:
+    branches: ['builds/v1.2.0']
+    paths: ['.github/workflows/attach-v1.2.0.yml']
+permissions:
+  contents: write
+jobs:
+  upload:
+    if: github.repository == 'DeronsX/ConText' && github.event.before == '7a41546d62f66e46630ce3720e62b8f1b5851ad0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7a41546d62f66e46630ce3720e62b8f1b5851ad0
+          persist-credentials: false
+      - name: Verify build files
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '63888a6fac5b64125ecd7067351acbb8bb509dec703fbbc6c9b1ca1d932d5f5e  SHA256SUMS.txt' | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Add files to the existing draft and compare downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=DeronsX/ConText
+          commit=e1a51ee513906ce87bcb45cbb2ddac38f35c7c79
+          endpoint="repos/$repo/releases/504882750"
+          gh api "$endpoint" | jq -e --arg sha "$commit" '
+            .id == 504882750 and .draft == true and .tag_name == "v1.2.0"
+            and .target_commitish == $sha and (.assets | length == 0)'
+          files=(ConText-v1.2.0-Setup-win-x64.exe ConText-v1.2.0-Portable-win-x64.zip ConText-v1.2.0-Source.zip SHA256SUMS.txt)
+          gh release upload v1.2.0 --repo "$repo" "${files[@]}"
+          gh api "$endpoint" > "$RUNNER_TEMP/draft.json"
+          jq -e '.draft and (.assets | length == 4)' "$RUNNER_TEMP/draft.json"
+          for file in "${files[@]}"; do
+            id=$(jq -er --arg file "$file" '.assets[] | select(.name==$file and .state=="uploaded") | .id' "$RUNNER_TEMP/draft.json")
+            gh api "repos/$repo/releases/assets/$id" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/$file"
+            cmp "$file" "$RUNNER_TEMP/$file"
+            echo "$file verified"
+          done

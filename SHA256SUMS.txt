@@ -1,0 +1,3 @@
+12dd0224e9bb47e4c25b935cdaae8d8ded3ceeec1163fe02275fc9c3faa2d398  ConText-v1.2.0-Setup-win-x64.exe
+22edbf881dc652c5af16c8b2554461c8a3eedd37ca2220de15dde879b013e4a8  ConText-v1.2.0-Portable-win-x64.zip
+c8d4c5f84e37e7f90a2c08da31603a9c7cb9816fb9e5f72a6f2e6ced6957cb0e  ConText-v1.2.0-Source.zip

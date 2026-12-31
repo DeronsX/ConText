@@ -51,7 +51,7 @@ Section "ConText для Windows x64"
   Abort
   safe:
   SetOutPath "$INSTDIR"
-  File /r "../out/ConText Portable/*"
+  File /r "..\out\ConText Portable\*"
   FileOpen $0 "$INSTDIR\installed.flag" w
   FileClose $0
   WriteUninstaller "$INSTDIR\Uninstall.exe"

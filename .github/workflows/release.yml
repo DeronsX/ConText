@@ -50,15 +50,10 @@ jobs:
             New-Item -ItemType Directory -Path $temp | Out-Null
             Push-Location $temp
             Invoke-WebRequest 'https://deb.debian.org/debian/pool/main/n/nsis/nsis-common_3.11-1_all.deb' -OutFile 'payload.deb'
-            if ((Get-FileHash payload.deb).Hash -ne '103a3284c1a5356efa0aba90fdfc391c3cde8e7df8726377cef0f98471584047') { throw 'Unexpected NSIS download' }
-            7z e payload.deb data.tar.xz -y
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            tar -xf data.tar.xz
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
             Copy-Item $nsis "$temp\NSIS" -Recurse
             $nsis = "$temp\NSIS"
-            Copy-Item '.\usr\share\nsis\Stubs\*amd64-unicode' "$nsis\Stubs" -Force
-            Copy-Item '.\usr\share\nsis\Plugins\amd64-unicode' "$nsis\Plugins" -Recurse -Force
+            python "$env:GITHUB_WORKSPACE\Packaging\nsis_payload.py" payload.deb $nsis
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
             Pop-Location
           }
           if (!(Test-Path "$nsis\Stubs\zlib-amd64-unicode")) { throw 'Missing x64 NSIS stub' }

@@ -4,7 +4,10 @@ using System.Text.RegularExpressions;
 
 namespace ConText.Core;
 
-public record Hit(Entry Item, int Delete, string Suffix, bool MayContinue = false);
+public record Hit(Entry Item, int Delete, string Suffix, bool MayContinue = false)
+{
+    public Entry? Section { get; init; }
+}
 public sealed class Matcher
 {
     sealed class Node
@@ -15,6 +18,7 @@ public sealed class Matcher
     readonly Node root = new(), forward = new();
     readonly char[] buffer = new char[258];
     int length, capacity;
+    bool atBoundary = true;
     public Matcher(Catalog catalog)
     {
         foreach (var e in catalog.Library.Items.Where(e => catalog.Active(e) && e.Trigger != Trigger.Hotkey))
@@ -55,12 +59,37 @@ public sealed class Matcher
         }
         (at.Matches ??= []).Add((e, StringInfo.ParseCombiningCharacters(key).Length));
     }
-    public void Reset() { Array.Clear(buffer, 0, length); length = 0; }
-    public void Back() { if (length > 0) buffer[--length] = '\0'; }
+    public void Reset() { Array.Clear(buffer, 0, length); length = 0; atBoundary = true; }
+    // A pause or layout switch discards the partial alias, but is not a space.
+    // Retain just the boundary bit, never the previous text.
+    public void Restart()
+    {
+        bool boundary = StartsWord(length);
+        Reset();
+        atBoundary = boundary;
+    }
+    public void Back()
+    {
+        if (length > 0) buffer[--length] = '\0';
+        else atBoundary = true;
+    }
+    // This applies to every alias, including old Boundary=false records,
+    // menu keys, custom delimiters and aliases in the other layout.
+    bool StartsWord(int offset)
+    {
+        if (offset == 0) return atBoundary;
+        return !WordCharacter(buffer[offset - 1]);
+    }
+    public static bool WordCharacter(char c) =>
+        char.IsLetterOrDigit(c) || c is '_' or '\u200c' or '\u200d' ||
+        char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark or
+            UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or
+            UnicodeCategory.ConnectorPunctuation;
     bool CanGrow(int start)
     {
         for (int j = 0; j <= start; j++)
         {
+            if (!StartsWord(j)) continue;
             var n = forward;
             for (int i = j; i < length; i++)
             {
@@ -77,10 +106,9 @@ public sealed class Matcher
         for (int j = length - 1; j >= 0; j--)
         {
             if (n.Children == null || !n.Children.TryGetValue(buffer[j], out n)) break;
-            if (n.Matches == null) continue;
+            if (n.Matches == null || !StartsWord(j)) continue;
             foreach (var (item, delete) in n.Matches)
             {
-                if (item.Boundary && j > 0 && (char.IsLetterOrDigit(buffer[j - 1]) || buffer[j - 1] == '_')) continue;
                 bool ok = item.Trigger switch
                 {
                     Trigger.Instant => delimiter == null,
@@ -105,7 +133,11 @@ public sealed class Matcher
         var hit = Find(c);
         if (hit == null && !char.IsControl(c))
         {
-            if (length == capacity) { Array.Copy(buffer, 1, buffer, 0, --length); }
+            if (length == capacity)
+            {
+                atBoundary = StartsWord(1);
+                Array.Copy(buffer, 1, buffer, 0, --length);
+            }
             buffer[length++] = c;
             hit = Find(null);
             if (hit == null && c == ' ' && pending is { MayContinue: true, Delete: < 256 } && !CanGrow(length - 1))

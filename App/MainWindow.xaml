@@ -13,8 +13,6 @@
      <Path Fill="{DynamicResource Ink}" Data="F1 M 35,15 C46,5 42,2 34,6 C19,12 3,31 9,36 C15,41 36,27 45,19 L48,21 C37,31 14,49 4,39 C-6,28 18,5 34,1 C48,-3 50,7 40,17 Q36,21 35,15 Z M42,18 C48,11 56,15 53,21 Q58,22 63,17 C68,14 68,19 66,21 C81,9 83,14 76,23 Q70,32 88,20 L89,23 C77,35 65,32 70,24 L74,19 Q68,22 61,30 C58,33 54,31 56,28 L59,23 Q55,25 51,24 C44,36 32,32 36,24 Q38,20 42,18 Z M45,21 Q38,30 43,28 L48,23 Z M47,18 Q52,23 50,18 Z"/>
     </Viewbox>
     <TextBlock Text="TEXT" Foreground="{DynamicResource Lilac}" FontFamily="./Assets/#ConText UI" FontSize="32" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-2,0,0"/>
-    <Border Width="1" Height="21" Background="{DynamicResource Line}" Margin="20,0"/>
-    <TextBlock Text="Библиотека шаблонов" FontSize="15" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
    </StackPanel>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,19,0">
     <Button x:Name="State" Height="33" Padding="12,3">
@@ -94,8 +92,35 @@
   </Grid>
   <Border Grid.Row="3" Background="{DynamicResource Header}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="30,0,29,0">
    <DockPanel VerticalAlignment="Center">
-    <Image Source="Assets/Brand.png" Width="24" Height="24" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-    <TextBlock FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"><Run Text="ConText 1.2.0"/><Run Text="  by Derons" FontSize="11" FontWeight="Normal"/></TextBlock>
+    <Button x:Name="CheckUpdate" Width="24" Height="24" Margin="0,0,10,0" Padding="0" Click="CheckUpdatesClick"
+            ToolTip="Проверить обновления" AutomationProperties.Name="Проверить обновления" Background="Transparent">
+     <Button.Template>
+      <ControlTemplate TargetType="Button">
+       <Border CornerRadius="6" Background="{DynamicResource PrimaryFill}">
+        <Grid>
+         <Border x:Name="Hover" CornerRadius="6" Background="White" Opacity="0"/>
+         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Grid>
+       </Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+         <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="0.19" Duration="0:0:0.13"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
+         <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.13"/></Storyboard></BeginStoryboard></Trigger.ExitActions>
+        </Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".22"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate>
+     </Button.Template>
+     <Grid Width="24" Height="24">
+      <Path Name="RefreshGlyph" RenderTransformOrigin=".5,.5" Stroke="White" StrokeThickness="1.65" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+            Data="M5.4,10 A6.9,6.9 0 0 1 17.9,8.4 M18.3,5.1 L18.3,9.1 14.3,9.1 M18.6,14 A6.9,6.9 0 0 1 6.1,15.6 M5.7,18.9 L5.7,14.9 9.7,14.9"/>
+      <Ellipse Name="UpdateDot" Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Top" Fill="{DynamicResource Live}" Stroke="{DynamicResource Header}" StrokeThickness="1.4" Margin="0,-2,-2,0" Visibility="Collapsed"/>
+     </Grid>
+    </Button>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <TextBlock x:Name="VersionText" FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+     <TextBlock Text="  By Derons" FontSize="11" Opacity=".64" FontStyle="Italic" FontWeight="Normal" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+    </StackPanel>
     <TextBlock Name="Counts" FontSize="13" DockPanel.Dock="Right" VerticalAlignment="Center"/>
     <Path DockPanel.Dock="Right" Data="M1,6 L10,1 20,6 10,11 Z M1,10 L10,15 20,10 M1,14 L10,19 20,14" Stroke="{DynamicResource Lilac}" StrokeThickness="1.5" VerticalAlignment="Center" Margin="10,0,18,0"/>
     <TextBlock Name="Notice" Margin="20,0" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>

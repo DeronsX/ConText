@@ -137,7 +137,7 @@ internal sealed class Engine : IDisposable
             if (evt == 3 || w == current.Focus || w == Current().Focus)
             {
                 Invalidate();
-                if (evt == 3) UpdateFilter();
+                if (evt == 3) { clip.UserActivity(Post, true); UpdateFilter(); }
             }
         }
         catch (Exception ex) { Fail(ex); }
@@ -176,7 +176,7 @@ internal sealed class Engine : IDisposable
         {
             if (!Fresh(stamp)) return;
             gate.Close(); matcher.Reset();
-            if (choice != null) Post(() => Insert(target, new(choice, parent.Delete, parent.Suffix), stamp));
+            if (choice != null) Post(() => Insert(target, new(choice, parent.Delete, parent.Suffix) { Section = parent.Item }, stamp));
         });
     }
     void ShowMenu(Target target, Hit hit, long stamp, long start)
@@ -404,6 +404,10 @@ internal sealed class Engine : IDisposable
             if (retiring && !gate.Held) pump.BeginInvoke(DispatcherPriority.Send, () => { if (retiring) Unhook(); });
             return consumed;
         }
+        if (down && vk is 17 or 162 or 163 or 16 or 160 or 161)
+            clip.UserActivity(Post, false);
+        if (down && ((vk == 86 && Down(17)) || (vk == 45 && Down(16))))
+            clip.UserActivity(Post, false, paste: true);
         if (vk is 20 or 144) translator.Toggle(vk, down);
         if (!down && vk is 16 or 17 or 18 or 91 or 92 or >= 160 and <= 165)
             Interlocked.Exchange(ref release, null)?.TrySetResult();
@@ -443,7 +447,9 @@ internal sealed class Engine : IDisposable
         long stamp = Interlocked.Increment(ref revision);
         if (Down(17) || Down(18) || Down(91) || Down(92) || key is 17 or 18 or 20 or 27 or >= 33 and <= 40 or 45 or 46 or 91 or 92 or >= 112 and <= 135 or 144 or >= 162 and <= 165)
         {
-            matcher.Reset(); return false;
+            if (key is 20 or 144) matcher.Restart();
+            else matcher.Reset();
+            return false;
         }
         var target = Current();
         if (!target.Valid || (inputPrefs.Exclusions.Length != 0 || inputPrefs.Games.Length != 0) &&
@@ -452,7 +458,9 @@ internal sealed class Engine : IDisposable
         long now = Environment.TickCount64;
         if (target != current || lang != layout || now - last > 12000)
         {
-            matcher.Reset(); previous = null; lastHit = null; lastCharacter = 0;
+            if (target != current) matcher.Reset();
+            else matcher.Restart();
+            previous = null; lastHit = null; lastCharacter = 0;
         }
         current = target; layout = lang; last = now;
         if (key == 8) { matcher.Back(); return false; }
@@ -667,9 +675,16 @@ internal sealed class Engine : IDisposable
             if (left > 8000 || !Fresh(stamp.Value)) return;
             // Automatic expansion always publishes one complete payload. Only
             // an explicit Unicode profile may request per-character packets.
+            if (method == Paste.Auto && !rich && left == 0 &&
+                DirectEdit.Replace(target, hit, text, Valid, () => !tracked || instant.Claim(hit)) is bool direct)
+            {
+                TraceLog.Write("insert", direct ? "direct" : "direct-cancelled");
+                Complete(direct);
+                return;
+            }
             bool useClipboard = method != Paste.Unicode || multiline || text.Length > 128;
             bool ok = useClipboard
-                ? await clip.Paste(target, text, html, rtf, prefs.RestoreDelay, Valid, check => Submit(null, left, check))
+                ? await clip.Paste(target, text, html, rtf, prefs.PostReadDelay, Valid, check => Submit(null, left, check))
                 : (await Submit(text, left, Authorized)).Accepted;
             Complete(ok);
         }

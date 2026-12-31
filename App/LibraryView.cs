@@ -144,7 +144,7 @@ public partial class MainWindow
             if (focus == null && p.Scroll.TryGetValue(p.View, out var y)) Dispatcher.InvokeAsync(() => Child<ScrollViewer>(Rows)?.ScrollToVerticalOffset(y), DispatcherPriority.Loaded);
         }
     }
-    void Add() { if (!Leave()) return; Choose(null); OpenEdit(new Entry { Parent = CurrentFolder, Order = Lib.Items.Count, Trigger = p.Trigger, Boundary = p.Boundary, AnyLayout = p.AnyLayout }); }
+    void Add() { if (!Leave()) return; Choose(null); OpenEdit(new Entry { Parent = CurrentFolder, Order = Lib.Items.Count, Trigger = p.Trigger, AnyLayout = p.AnyLayout }); }
     bool Leave()
     {
         if (!dirty) return true;

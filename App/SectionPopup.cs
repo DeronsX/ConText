@@ -10,30 +10,36 @@ internal sealed class SectionPopup
     readonly ListBox list = new() { DisplayMemberPath = nameof(Entry.Title), Focusable = false };
     readonly HwndSource host;
     System.Drawing.Rectangle bounds;
+    System.Drawing.Point pointer;
     public Action<Entry?> Finish = null!;
     public bool ContainsPoint(System.Drawing.Point pt) => bounds.Contains(pt);
     public SectionPopup()
     {
-        var parameters = new HwndSourceParameters("ConText.Menu", 294, 43)
+        var parameters = new HwndSourceParameters("ConText.Menu", 350, 37)
         {
             WindowStyle = unchecked((int)0x80000000), // WS_POPUP, initially hidden
             ExtendedWindowStyle = 0x08000088, // NOACTIVATE | TOOLWINDOW | TOPMOST
             HwndSourceHook = IgnoreActivation
         };
         host = new HwndSource(parameters) { SizeToContent = SizeToContent.Manual };
-        var shell = new Border { Padding = new Thickness(3), BorderThickness = new Thickness(1), Child = list, UseLayoutRounding = true };
+        var shell = new Border { Padding = new Thickness(2), BorderThickness = new Thickness(1), Child = list, UseLayoutRounding = true };
         shell.SetResourceReference(Border.BackgroundProperty, "Panel");
         shell.SetResourceReference(Border.BorderBrushProperty, "Line");
-        list.SetResourceReference(Control.FontFamilyProperty, "Face");
-        list.SetResourceReference(Control.FontSizeProperty, "Size");
-        list.SetResourceReference(Control.FontWeightProperty, "Weight");
+        list.SetResourceReference(Control.FontFamilyProperty, "TemplateFace");
+        list.FontSize = 13;
+        list.FontWeight = FontWeights.SemiBold;
         var style = new Style(typeof(ListBoxItem), (Style)Application.Current.FindResource(typeof(ListBoxItem)));
-        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(9, 4, 9, 4)));
-        style.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 33d));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(9, 2, 9, 2)));
+        style.Setters.Add(new Setter(FrameworkElement.HeightProperty, 27d));
         style.Setters.Add(new Setter(UIElement.FocusableProperty, false));
         list.ItemContainerStyle = style;
         list.PreviewMouseMove += (_, a) =>
         {
+            // A popup appearing under a stationary pointer can generate
+            // MouseMove. Keep the initial or keyboard choice until real motion.
+            var now = System.Windows.Forms.Cursor.Position;
+            if (now == pointer) return;
+            pointer = now;
             if (ItemsControl.ContainerFromElement(list, a.OriginalSource as DependencyObject) is ListBoxItem row)
                 list.SelectedItem = row.Content;
         };
@@ -55,18 +61,21 @@ internal sealed class SectionPopup
     {
         // Initialize templates and font caches while the tool window is still hidden.
         list.ItemsSource = new[] { new Entry { Name = "ConText" } };
-        list.Measure(new Size(294, 43));
-        list.Arrange(new Rect(0, 0, 294, 43));
+        list.Measure(new Size(350, 37));
+        list.Arrange(new Rect(0, 0, 350, 37));
         list.ItemsSource = null;
     }
     public void Open(Native.Target target, Entry[] items)
     {
+        list.FontSize = Math.Clamp((double)Application.Current.FindResource("Size") - 2, 12, 14);
+        pointer = System.Windows.Forms.Cursor.Position;
         list.ItemsSource = items; list.SelectedIndex = 0; list.ScrollIntoView(items[0]);
         var pt = Native.Caret(target);
         var area = System.Windows.Forms.Screen.FromPoint(pt).WorkingArea;
         var scale = VisualTreeHelper.GetDpi(list).DpiScaleX;
-        int h = (int)Math.Ceiling((Math.Min(7, items.Length) * Math.Max(36, Math.Ceiling(list.FontSize * 1.55) + 13) + 8) * scale);
-        int width = (int)Math.Round(294 * scale);
+        int row = (int)Math.Ceiling(27 * scale) + 2 * (int)Math.Round(scale);
+        int h = Math.Min(area.Height, Math.Min(7, items.Length) * row + (int)Math.Ceiling(7 * scale));
+        int width = Math.Min(area.Width, (int)Math.Round(350 * scale));
         int x = Math.Max(area.Left, Math.Min(area.Right - width, pt.X));
         int y = pt.Y + h + 6 > area.Bottom ? Math.Max(area.Top, pt.Y - h - 20) : pt.Y + 6;
         bounds = new(x, y, width, h);

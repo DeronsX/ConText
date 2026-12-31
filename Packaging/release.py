@@ -1,5 +1,6 @@
 """Build an immutable snapshot and publish a checked GitHub Release."""
 import argparse
+import os
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "DeronsX/ConText"
 # Ship the build and test sources. Do not archive logs, old releases or test data.
-SOURCES = [".gitignore", "README.md", "TESTING.md", "ARCHITECTURE.md", "ATEXT.md", "DEPENDENCIES.md", "Directory.Build.props", "ConText.slnx", "App",
+SOURCES = [".github/workflows/release.yml", ".gitignore", "README.md", "TESTING.md", "ARCHITECTURE.md", "ATEXT.md", "DEPENDENCIES.md", "Directory.Build.props", "ConText.slnx", "App",
            "Core", "Licenses", "Packaging", "Tests", "diagnostics/WindowsLab",
            "diagnostics/InteropProbe"]
 
@@ -65,7 +66,7 @@ def verify(installer, portable, src):
                   "Unexpected file in portable archive")
         for name in ("ConText.exe", "ConText.dll", "ConText.Core.dll", "e_sqlite3.dll"):
             check(archive.read(prefix + name)[:2] == b"MZ", "Missing binary " + name)
-        check(archive.read(prefix+"README.md") == (src/"README.md").read_bytes(), "Build and source differ")
+        check(archive.read(prefix+"README.md").replace(b"\r\n", b"\n") == (src/"README.md").read_bytes().replace(b"\r\n", b"\n"), "Build and source differ")
         check(archive.read(prefix+"Licenses/Inter.txt"), "Missing font license")
 
 
@@ -82,10 +83,16 @@ def release():
     notes = ROOT / "Packaging" / "releases" / (tag + ".md")
     check(notes.is_file(), "Missing " + str(notes))
 
+    check(ET.parse(ROOT/"App/app.manifest").find("assemblyIdentity").get("version") == version + ".0", "Manifest version mismatch")
+    nsi = (ROOT/"Packaging/ConText.nsi").read_text(encoding="utf-8")
+    check(f"VIProductVersion {version}.0" in nsi and f'"DisplayVersion" "{version}"' in nsi, "Setup version mismatch")
     def preflight():
+        check(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("GITHUB_REF") == "refs/tags/" + tag
+              and os.getenv("GITHUB_SHA") == commit and os.getenv("GITHUB_REPOSITORY") == REPO,
+              "Publish through the tag workflow. Use --check locally.")
+
         check(api("commits/main", "--jq", ".sha") == commit, "HEAD differs from GitHub main")
-        check("refs/tags/" + tag not in api("git/matching-refs/tags/" + tag, "--jq", ".[].ref").splitlines(),
-              "Tag already exists")
+        check(api("commits/" + tag, "--jq", ".sha") == commit, "Tag target mismatch")
         check(tag not in api("releases?per_page=100", "--paginate", "--jq", ".[].tag_name").splitlines(),
               "Release or draft already exists")
 
@@ -110,7 +117,10 @@ def release():
         if not args.from_build:
             installer = installer.replace(base/installer.name)
             portable = portable.replace(base/portable.name)
-    assets = [installer, portable, source]
+    manifest = base / "update.json"
+    manifest.write_text(json.dumps({"version":version, "package":portable.name,
+                                    "size":portable.stat().st_size, "sha256":sha256(portable)}, indent=2) + "\n", encoding="utf-8")
+    assets = [installer, portable, source, manifest]
     sums = base / "SHA256SUMS.txt"
     sums.write_bytes("".join(f"{sha256(p)}  {p.name}\n" for p in assets).encode())
     print(sums.read_text(), flush=True)
@@ -121,7 +131,7 @@ def release():
     expected = {p.name: (p.stat().st_size, "sha256:" + sha256(p)) for p in assets}
     gh = ["gh", "release"]
     common = [tag, "--repo", REPO]
-    subprocess.run([*gh, "create", *common, "--target", commit, "--draft", "--title",
+    subprocess.run([*gh, "create", *common, "--target", commit, "--verify-tag", "--draft", "--title",
                     "ConText " + version, "--notes-file", str(notes)], check=True)
     subprocess.run([*gh, "upload", *common, *map(str, assets)], check=True)
     draft = json.loads(read(*gh, "view", *common, "--json", "apiUrl,isDraft,targetCommitish"))
@@ -131,14 +141,8 @@ def release():
     for item in uploaded:
         check(item["state"] == "uploaded" and item["name"] in expected, "Unexpected release asset")
         digest = item.get("digest")
-        if not digest:
-            # Older GitHub API deployments do not report the server-side checksum.
-            with tempfile.TemporaryDirectory(dir=base) as tmp:
-                copy = Path(tmp) / "asset"
-                with copy.open("wb") as stream:
-                    subprocess.run(["gh", "api", f"repos/{REPO}/releases/assets/{item['id']}",
-                                    "-H", "Accept: application/octet-stream"], stdout=stream, check=True)
-                digest = "sha256:" + sha256(copy)
+        check(item["uploader"]["id"] == 41898282 and item["uploader"]["login"] == "github-actions[bot]",
+              "Unexpected release publisher")
         verified[item["name"]] = (item["size"], digest)
     check(verified == expected, "Asset digest mismatch. Draft left unpublished")
     subprocess.run([*gh, "edit", *common, "--draft=false", "--latest"], check=True)

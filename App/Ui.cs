@@ -7,6 +7,10 @@ namespace ConText;
 
 static class Ui
 {
+    // Agency FB is an optional Windows font. Resolve absent glyphs per script
+    // in bundled typefaces with real regular and semibold weights.
+    public static readonly FontFamily TemplateFace = new(new Uri("pack://application:,,,/"),
+        "Agency FB, ./Assets/#Manrope, Segoe UI, Segoe UI Emoji, ./Assets/#Noto Emoji");
     static readonly Lazy<GlyphTypeface> EmojiFont = new(() => new GlyphTypeface(new Uri("pack://application:,,,/Assets/NotoEmoji.ttf")));
     public static void EmojiGlyph(Button b, string value)
     {
@@ -54,6 +58,8 @@ static class Ui
         SetBrush("Halo", new RadialGradientBrush(Alpha("Bright", 60), Alpha("Bright", 0)));
         var family = l.Font == "Inter" ? "ConText UI" : l.Font;
         R["Face"] = l.Font is "Inter" or "Manrope" ? new FontFamily(new Uri("pack://application:,,,/"), $"./Assets/#{family}, Segoe UI, Segoe UI Emoji, ./Assets/#Noto Emoji") : new FontFamily(l.Font ?? "Segoe UI");
+        R["TemplateFace"] = TemplateFace;
+        l.Typography = 1;
         R["Size"] = Math.Clamp(l.Size, 11, 19);
         R["FieldHeight"] = Math.Max(36d, Math.Ceiling((double)R["Size"] * 1.5 + 14));
         R["Weight"] = FontWeight.FromOpenTypeWeight(Math.Clamp(l.Weight, 300, 800));

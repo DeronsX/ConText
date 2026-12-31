@@ -17,6 +17,13 @@ var temp = Directory.CreateTempSubdirectory("ConText-tests-").FullName;
 string db = Path.Combine(temp, "test.db");
 try
 {
+    if (args.Length == 3 && args[0] == "--update-smoke")
+    {
+        UpdateTests.Package(temp, args[1], args[2], Check);
+        if (OperatingSystem.IsWindows()) WindowsUpgrade.Verify(temp, args[1], args[2], Check);
+        return;
+    }
+    UpdateTests.Run(temp, Check).GetAwaiter().GetResult();
     using (var store = new Store(db, temp))
     {
         Check(store.Load().Items.Count == 0, "empty first run");
@@ -103,13 +110,45 @@ void RunMatcher()
     var exact = instant.Duplicate(5) with { Keys = ["Hi"], Exact = true };
     var cat = new Catalog(new Library().Put(instant, space, enter, tab, layout, exact));
     var m = new Matcher(cat);
-    Hit? Type(string s) { Hit? hit = null; foreach (var c in s) hit = m.Feed(c); return hit; }
+    Hit? Type(string s) { m.Reset(); Hit? hit = null; foreach (var c in s) hit = m.Feed(c); return hit; }
     Check(Type("!YES") == null && Type("!yes") is { Delete: 4 } && Type("!да")?.Item == instant, "instant and multiple aliases");
     Check(Type("pay ")?.Suffix == " " && Type("prepay ") == null, "word boundary and delimiter");
     Check(Type("end\r")?.Item == enter && Type("tab\t")?.Item == tab, "Enter and Tab trigger detection");
     Check(Type("hi") == null && Type("Hi")?.Item == exact && Type("руддщ")?.Item == layout, "case and RU/EN");
-    Type("!y"); m.Reset(); Check(Type("es") == null, "focus reset");
-    Type("!yd"); m.Back(); Check(Type("es")?.Item == instant && Type("s") == null, "backspace and no repeat");
+    Type("!y"); m.Reset(); Check(m.Feed('e') == null && m.Feed('s') == null, "focus reset");
+    Type("!yd"); m.Back(); Check(m.Feed('e') == null && m.Feed('s')?.Item == instant && m.Feed('s') == null, "backspace and no repeat");
+    var word = new Entry { Keys = ["здр", "abc"], Boundary = false, AnyLayout = true, Text = "Привет" };
+    var legacyGroup = new Entry { Keys = ["меню"], Folder = true, Boundary = false };
+    m = new Matcher(new Catalog(new Library().Put(word, legacyGroup,
+        new Entry { Keys = ["код"], Boundary = false, Trigger = Trigger.Space })));
+    bool NoHit(string text)
+    {
+        m.Reset();
+        foreach (char ch in text) if (m.Feed(ch) != null) return false;
+        return true;
+    }
+    Check(NoHit("поздравляю") && NoHit("поздр") && NoHit("12здр") && NoHit("_здр") &&
+        NoHit("а\u0301здр") && NoHit("wordabc") && NoHit("яabc") && NoHit("qplh") &&
+        NoHit("подменю") && NoHit("штрихкод "), "never fire inside a word, including legacy menus and alternate layouts");
+    Check(Type("здр") is { Delete: 3, MayContinue: false } && Type("я здр")?.Item == word &&
+        Type("(здр")?.Item == word && Type("да,здр")?.Item == word && Type("…abc")?.Item == word && Type("plh")?.Item == word &&
+        Type("Здр") == null && Type(" код ")?.Delete == 3 && Type(" меню")?.Item == legacyGroup,
+        "instant last character at start, after punctuation or whitespace, case-sensitive");
+    Check(NoHit(new string('а', 400) + "здр") && NoHit("по х"), "left context survives sliding window");
+    m.Back(); m.Back();
+    Check(m.Feed('з') == null && m.Feed('д') == null && m.Feed('р') == null, "backspace removes the boundary");
+    Type("по"); m.Restart();
+    Check(m.Feed('з') == null && m.Feed('д') == null && m.Feed('р') == null,
+        "pause or layout switch inside a word is not a boundary");
+    Type("по "); m.Restart();
+    Check(m.Feed('з') == null && m.Feed('д') == null && m.Feed('р')?.Item == word,
+        "preserve a space across a pause");
+    m = new Matcher(new Catalog(AText.Import(AText.Export(new Library().Put(word)))));
+    Check(NoHit("поздравляю") && Type("здр")?.Item.Id == word.Id, "same boundary rule after aText round trip");
+    var donation = new Entry { Keys = ["дон"], Folder = true, Boundary = false };
+    m = new Matcher(new Catalog(new Library().Put(donation, new Entry { Parent = donation.Id, Text = "A" })));
+    Check(NoHit("поддон") && NoHit("контейнердон") && NoHit("а_дон") && NoHit("1дон") &&
+        Type("дон")?.Item == donation && Type("мой дон")?.Item == donation, "menu only at a left word boundary");
     var dynamic = new Entry { Text = "{{var:x|A}}{{if:x|A|!|?}}{{clip}}{{cursor}}{{include:" + instant.Id + "}}" };
     var r = new Variables(cat, (_, _) => null).Render(dynamic);
     Check(r.Text == "A!" + instant.Text && r.Left > 0, "variables, nesting, multiline Unicode and caret");
@@ -145,7 +184,23 @@ void Storage()
     using (var disabled = new ConText.SoundBank()) { disabled.Load(new ConText.Preferences { Sounds = false }); disabled.Play(); Check(true, "disabled audio path"); }
     var pref = Path.Combine(temp, "config.json"); Atomic.Json(pref, new ConText.Preferences { Look = new() { Mode = "Светлая", Colors = { { "Accent", "#7159FF" } } } });
     Check(ConText.Preferences.Read(pref).Look.Colors["Accent"] == "#7159FF", "palette persistence");
-    Check(ConText.Preferences.Read(pref).Look is { Font: "Inter", Size: 15, Weight: 500 }, "new interface typography");
+    Check(ConText.Preferences.Read(pref).Look is { Font: "Inter", Size: 15, Weight: 600 }, "new interface typography");
+    Atomic.Json(pref, new { Look = new { Font = "Inter", Size = 15, Weight = 500 } });
+    var previous = ConText.Preferences.Read(pref);
+    Check(previous.Look.Weight == 600, "upgrade old default Inter medium");
+    previous.Look.Weight = 500; Atomic.Json(pref,previous);
+    Check(ConText.Preferences.Read(pref).Look.Weight == 500, "explicit medium persists");
+    Check(ConText.Preferences.Read(pref).PostReadDelay == 0, "restore as soon as the recipient reads");
+    Atomic.Json(pref, new { RestoreDelay = 320 });
+    var legacyClipboard = ConText.Preferences.Read(pref);
+    Check(legacyClipboard is { PostReadDelay: 0, RestoreDelay: null }, "upgrade 1.2.0 clipboard default");
+    legacyClipboard.PostReadDelay = 320;
+    Atomic.Json(pref, legacyClipboard);
+    Check(ConText.Preferences.Read(pref).PostReadDelay == 320, "explicit post-read delay persists");
+    Atomic.Json(pref, new { RestoreDelay = 600 });
+    Check(ConText.Preferences.Read(pref).PostReadDelay == 600, "explicit legacy compatibility delay retained");
+    Atomic.Json(pref, new { PostReadDelay = -500 });
+    Check(ConText.Preferences.Read(pref).PostReadDelay == 0, "reject negative clipboard delay");
     Atomic.Json(pref, new { Look = new { Font = "Manrope", Size = 14, Weight = 500, Motion = true } });
     var migrated = ConText.Preferences.Read(pref);
     Check(migrated.Look is { Font: "Inter", Size: 15, Motion: null }, "upgrade old defaults");

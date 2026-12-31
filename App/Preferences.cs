@@ -8,7 +8,8 @@ public sealed class Look
     public Dictionary<string, string> Colors { get; set; } = [];
     public string Font { get; set; } = "Inter";
     public double Size { get; set; } = 15;
-    public int Weight { get; set; } = 500;
+    public int Weight { get; set; } = 600;
+    public int Typography { get; set; }
     public double Radius { get; set; } = 9;
     public double Density { get; set; } = 1;
     // Only 1.0.0–1.0.1 wrote this setting. Do not migrate a later explicit choice twice.
@@ -33,7 +34,10 @@ public sealed class Preferences
         return Math.Max(PrefixDelay, Math.Min(400, (int)Math.Ceiling(gapMs * 1.5 + 20)));
     }
     public int Volume { get; set; } = 20;
-    public int RestoreDelay { get; set; } = 320;
+    public int PostReadDelay { get; set; }
+    // Migrate the old 320 ms default once. Preserve deliberate compatibility delays.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? RestoreDelay { get; set; }
     public string SearchKey { get; set; } = "Ctrl+Shift+Space";
     public string PauseKey { get; set; } = "Ctrl+Shift+F12";
     public string Exclusions { get; set; } = "";
@@ -49,7 +53,7 @@ public sealed class Preferences
     public Paste Method { get; set; }
     public bool AnyLayout { get; set; }
     public bool Exact { get; set; } = true; // Retained for old settings files only.
-    public bool Boundary { get; set; }
+    public bool Boundary { get; set; } = true; // Only for round-tripping older settings.
     public Trigger Trigger { get; set; }
     public double W { get; set; } = 1240;
     public double H { get; set; } = 804;
@@ -71,9 +75,14 @@ public sealed class Preferences
             p.Look.Font = "Inter";
             p.Look.Size = 15;
         }
+        if (p.Look is { Typography: 0, Font: "Inter", Size: 15, Weight: 500 }) p.Look.Weight = 600;
+        p.Look.Typography = 1;
         p.Look.Motion = null;
         p.PrefixDelay = Math.Clamp(p.PrefixDelay, 60, 500);
-        p.RestoreDelay = Math.Clamp(p.RestoreDelay, 50, 5000); p.BackupHours = Math.Clamp(p.BackupHours, 0, 8760);
+        if (p.RestoreDelay is int legacy && legacy != 320) p.PostReadDelay = legacy;
+        p.RestoreDelay = null;
+        p.PostReadDelay = Math.Clamp(p.PostReadDelay, 0, 5000);
+        p.BackupHours = Math.Clamp(p.BackupHours, 0, 8760);
         p.Ratio = Math.Clamp(p.Ratio, .2, .7); p.Volume = Math.Clamp(p.Volume, 0, 100); return p;
     }
 }

@@ -25,26 +25,25 @@ public partial class MainWindow
         var activation = Select(activations, (int)src.Trigger); var separator = Box(src.Delimiter);
         var method = Select(methods, (int)src.Paste); var mode = Select(formats, (int)src.Mode);
         var enabled = Check("Активен", src.Enabled); var favorite = Check("Избранное", src.Favorite);
-        var boundary = Check("Только на границе слова", src.Boundary);
         var keep = Check("Оставлять разделитель", src.Keep); var layout = Check("Обе раскладки RU / EN", src.AnyLayout);
-        foreach (var check in new[] { boundary, keep, layout })
+        foreach (var check in new[] { keep, layout })
             check.Content = Label((string)check.Content);
         foreach (var methodField in new Control[] { activation, separator, method, mode })
             methodField.SetResourceReference(MinHeightProperty, "FieldHeight");
         var options = Stack(Heading("Дополнительные параметры"),
             Pair(Field("Активация", activation), Field("Свой разделитель", separator)),
             Pair(Field("Способ вставки", method), Field("Содержимое", mode)),
-            Pair(Label("Регистр учитывается всегда", "Muted", 14), boundary), Pair(keep, layout));
+            Label("Учитывается регистр. Сокращение должно начинаться с нового слова.", "Muted", 13), Pair(keep, layout));
         var switchLabel = Label("Дополнительные параметры", "Muted", 15);
         var extra = new Expander { Header = switchLabel, Margin = new Thickness(0, 4, 0, 0) };
-        var rich = new RichTextBox { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, AcceptsReturn = true, MinHeight = 70, BorderThickness = new(0), Padding = new(6), IsUndoEnabled = true };
+        var rich = new RichTextBox { FontFamily = TemplateFace, FontWeight = FontWeights.Normal, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, AcceptsReturn = true, MinHeight = 70, BorderThickness = new(0), Padding = new(6), IsUndoEnabled = true };
         rich.SetResourceReference(BackgroundProperty, "Editor"); rich.SetResourceReference(ForegroundProperty, "Ink");
         try { rich.Document = RichBody.Load(src.Html, src.Text); } catch { rich.Document = RichBody.Load(null, src.Text); }
         bool changed = false;
         rich.TextChanged += (_, _) => dirty = changed = true;
         foreach (var box in new[] { name, keys, hot, separator }) box.TextChanged += (_, _) => dirty = true;
         foreach (var combo in new[] { folders, activation, method, mode }) combo.SelectionChanged += (_, _) => dirty = true;
-        foreach (var c in new[] { enabled, favorite, boundary, keep, layout }) c.Click += (_, _) => dirty = true;
+        foreach (var c in new[] { enabled, favorite, keep, layout }) c.Click += (_, _) => dirty = true;
         var top = Stack(Pair(Field("Название", name), Field("Раздел", folders), 1.5),
             Pair(Field("Сокращения через запятую", keys), Field("Горячая клавиша", hot), 1.5),
             Toolbar(rich).Gap(bottom: 5));
@@ -65,7 +64,6 @@ public partial class MainWindow
                 Enabled = enabled.IsChecked == true,
                 Favorite = favorite.IsChecked == true,
                 AnyLayout = layout.IsChecked == true,
-                Boundary = boundary.IsChecked == true,
                 Keep = keep.IsChecked == true,
                 Delimiter = separator.Text,
                 Trigger = (Trigger)activation.SelectedIndex,
@@ -180,7 +178,7 @@ public partial class MainWindow
         void Cmd(string label, string tip, RoutedCommand cmd) => AddTool(label, tip, () => cmd.Execute(null, box));
         void Set(DependencyProperty prop, object v) { box.Selection.ApplyPropertyValue(prop, v); box.Focus(); }
         void ColorTool(DependencyProperty prop) { if (PickColor("#9874ED") is string c) Set(prop, new SolidColorBrush(ColorOf(c))); }
-        AddTool("Aa", "Шрифт", () => { if (Ask(this, "Шрифт", "", Fonts.SystemFontFamilies.Select(i => i.Source).Order().ToArray()) is string font) Set(TextElement.FontFamilyProperty, new FontFamily(font)); });
+        AddTool("Aa", "Шрифт", () => { if (Ask(this, "Шрифт", "", Fonts.SystemFontFamilies.Select(i => i.Source).Order().ToArray()) is string font) Set(TextElement.FontFamilyProperty, font == "Agency FB" ? TemplateFace : new FontFamily(font)); });
         AddTool("15↕", "Размер", () => { if (double.TryParse(Ask(this, "Размер шрифта", "15"), out var v)) Set(TextElement.FontSizeProperty, Math.Clamp(v, 7, 120)); });
         Cmd("B", "Полужирный", EditingCommands.ToggleBold); Cmd("I", "Курсив", EditingCommands.ToggleItalic); Cmd("U̲", "Подчёркивание", EditingCommands.ToggleUnderline);
         AddTool("S̶", "Зачёркивание", () => Set(Inline.TextDecorationsProperty, box.Selection.GetPropertyValue(Inline.TextDecorationsProperty) is TextDecorationCollection d && d.Any(x => x.Location == TextDecorationLocation.Strikethrough) ? new TextDecorationCollection() : TextDecorations.Strikethrough));
@@ -259,7 +257,7 @@ public partial class MainWindow
     void Test(Entry item)
     {
         var w = Dialog(this, "Проверка подстановки", 585, 410);
-        var input = new RichTextBox { Document = RichBody.Load(null), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }.Ref(BackgroundProperty, "Editor").Ref(ForegroundProperty, "Ink");
+        var input = new RichTextBox { FontFamily = TemplateFace, FontWeight = FontWeights.Normal, Document = RichBody.Load(null), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }.Ref(BackgroundProperty, "Editor").Ref(ForegroundProperty, "Ink");
         var m = new Matcher(new Catalog(new Library().Put(item with { Enabled = true, Parent = null })));
         void Show(int count = 0, string suffix = "")
         {

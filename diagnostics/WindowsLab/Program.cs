@@ -103,6 +103,53 @@ internal sealed class LabWindow : Form, IMessageFilter
         Count();
     }
     void Count() => counter.Text = $"Enter в чате     нажатий {downs}     отпусканий {ups}     отправок {sent}";
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
+    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")] static extern bool OpenClipboard(nint hwnd);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern nint GetClipboardData(uint format);
+    [DllImport("kernel32.dll")] static extern nint GlobalLock(nint h);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint h);
+    [DllImport("kernel32.dll")] static extern nuint GlobalSize(nint h);
+    static readonly uint lease = RegisterClipboardFormat("ConText.Lease.v1");
+    static readonly uint exclude = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+    static readonly uint history = RegisterClipboardFormat("CanIncludeInClipboardHistory");
+    static readonly uint cloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
+    static byte[] ClipboardBlock(uint format)
+    {
+        var h = GetClipboardData(format);
+        if (h == 0 || GlobalSize(h) is 0 or > 1000000) throw new InvalidOperationException();
+        var p = GlobalLock(h);
+        if (p == 0) throw new InvalidOperationException();
+        try
+        {
+            var bytes = new byte[(int)GlobalSize(h)];
+            Marshal.Copy(p, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally { GlobalUnlock(h); }
+    }
+    bool holdRead, anonymousRead;
+    void ProbeRead()
+    {
+        // Only in the isolated fixture. Read multiple formats from the same
+        // open clipboard and keep it locked beyond the old cleanup deadline.
+        if (!OpenClipboard(anonymousRead ? 0 : chat.Handle)) throw new InvalidOperationException();
+        string value;
+        try
+        {
+            if (BitConverter.ToInt32(ClipboardBlock(history)) != 0 || BitConverter.ToInt32(ClipboardBlock(cloud)) != 0)
+                throw new InvalidOperationException();
+            value = Encoding.Unicode.GetString(ClipboardBlock(13)).TrimEnd('\0');
+            var html = Encoding.UTF8.GetString(ClipboardBlock(RegisterClipboardFormat("HTML Format")));
+            var rtf = Encoding.Latin1.GetString(ClipboardBlock(RegisterClipboardFormat("Rich Text Format")));
+            if (!html.Contains("Тест") || !rtf.StartsWith(@"{\rtf")) throw new InvalidOperationException();
+            if (holdRead) Thread.Sleep(1450);
+        }
+        finally { CloseClipboard(); }
+        if (!OwnsChat() || input is not { IsCancellationRequested:false }) throw new OperationCanceledException();
+        chat.SelectedText = value;
+    }
     int readDelay, pasteCount;
     bool ignorePaste;
     public bool PreFilterMessage(ref Message m)
@@ -111,7 +158,20 @@ internal sealed class LabWindow : Form, IMessageFilter
             clipboardTest && (ModifierKeys & Keys.Control) != 0)
         {
             pasteCount++;
+            if (!IsClipboardFormatAvailable(lease) || !IsClipboardFormatAvailable(exclude) ||
+                !IsClipboardFormatAvailable(history) || !IsClipboardFormatAvailable(cloud))
+            {
+                Log("missing clipboard privacy flags");
+                input.Cancel();
+                return true;
+            }
             if (ignorePaste) return true;
+            if (holdRead || anonymousRead)
+            {
+                try { ProbeRead(); }
+                catch (Exception ex) { Log("probe " + ex.GetType().Name); input?.Cancel(); }
+                return true;
+            }
             // Simulate an application that handles Ctrl+V late. Only the test recipient waits.
             if (readDelay > 0) Thread.Sleep(readDelay);
             if (input.IsCancellationRequested || !OwnsChat()) return true;
@@ -196,7 +256,7 @@ internal sealed class LabWindow : Form, IMessageFilter
                 main = 0;
                 var exe = Path.Combine(AppContext.BaseDirectory, "ConText.exe");
                 var started = Stopwatch.StartNew();
-                using var p = Process.Start(new ProcessStartInfo(exe, $"--tray --diagnostics --lab={Handle},{Environment.ProcessId},{mode}") { UseShellExecute = false })!;
+                using var p = Process.Start(new ProcessStartInfo(exe, $"--tray --diagnostics --lab={Handle},{Environment.ProcessId},{mode}{(clipboardTest ? " --clipboard-fixture" : "")}") { UseShellExecute = false })!;
                 child = p;
                 using var stopChild = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
                 var monitor = Task.Run(() => MonitorChild(p, limit, stopChild.Token));
@@ -349,6 +409,13 @@ internal sealed class LabWindow : Form, IMessageFilter
             chat.Text = value; chat.SelectAll(); chat.Copy(); chat.Clear();
             if (Clipboard.GetText() != value) throw new InvalidOperationException();
         }
+        await Measure("empty", "ZZX", "OK", 1, token);
+        replacements++;
+        var cleanup = Stopwatch.StartNew();
+        await WaitFor(() => !IsClipboardFormatAvailable(lease), token);
+        if (IsClipboardFormatAvailable(13) || Clipboard.GetDataObject()?.GetFormats().Length != 0 || cleanup.ElapsedMilliseconds > 250)
+            throw new InvalidOperationException();
+        Log($"clipboard empty restored in {cleanup.ElapsedMilliseconds} ms after text arrived");
         Copy(original);
         Log("clipboard seeded");
         pasteCount = 0;
@@ -379,13 +446,22 @@ internal sealed class LabWindow : Form, IMessageFilter
         readDelay = 0;
         await Measure("rich", "ZZR", "Тест", 20, token);
         replacements += 20;
-        var html = Clipboard.GetText(TextDataFormat.Html);
-        var rtf = Clipboard.GetText(TextDataFormat.Rtf);
-        if (!html.Contains("Тест") || !rtf.StartsWith(@"{\rtf")) throw new InvalidOperationException();
-        Log("clipboard HTML and RTF available");
+        await WaitFor(() => !IsClipboardFormatAvailable(lease), token);
         await Task.Delay(550, token);
         if (Clipboard.GetText() != original) throw new InvalidOperationException();
         Log("clipboard original restored after burst");
+        holdRead = true;
+        try
+        {
+            chat.Clear();
+            SendKeysChecked("ZZR", token);
+            await Task.Delay(1650, token);
+            await WaitFor(() => !IsClipboardFormatAvailable(lease), token);
+            if (chat.Text != "Тест" || Clipboard.GetText() != original) throw new InvalidOperationException();
+            replacements++;
+            Log("clipboard privacy flags, HTML and RTF, original restored after 1450 ms lock");
+        }
+        finally { holdRead = false; }
         await Measure("long", "ZZL", new string('A', 10000), 1, token);
         await Task.Delay(550, token);
         if (Clipboard.GetText() != original) throw new InvalidOperationException();
@@ -412,10 +488,21 @@ internal sealed class LabWindow : Form, IMessageFilter
             Log("clipboard original restored after ignored paste");
         }
         finally { ignorePaste = false; }
-        await Measure("rich", "ZZR", "Тест", 1, token);
-        replacements++;
-        Copy(newer);
-        await Task.Delay(550, token);
+        anonymousRead = true;
+        try
+        {
+            await Measure("anonymous", "ZZR", "Тест", 1, token);
+            replacements++;
+            await Task.Delay(3250, token);
+            if (!FocusedChat() || IsClipboardFormatAvailable(lease) || Clipboard.GetText() != original)
+                throw new InvalidOperationException();
+            Log("clipboard original restored after anonymous read");
+            await Measure("anonymous", "ZZR", "Тест", 1, token);
+            replacements++;
+            Copy(newer);
+            await Task.Delay(3250, token);
+        }
+        finally { anonymousRead = false; }
         if (Clipboard.GetText() != newer) throw new InvalidOperationException();
         Log("clipboard newer copy preserved");
         if (downs != 0 || ups != 0 || sent != 0) throw new InvalidOperationException();
@@ -440,10 +527,29 @@ internal sealed class LabWindow : Form, IMessageFilter
                 await Measure("english-shift", "VPN", "Tunnel", 40, token, shift: true);
                 await Measure("english-shift-space", "VPN ", "Tunnel ", 40, token, shift: true);
                 await Measure("english-space", "VPS ", "Tunnel ", 40, token);
+                // Clearing the test control from code does not send a navigation
+                // key. Signal a fresh caret between independent negative cases.
+                void FreshField()
+                {
+                    chat.Clear();
+                    SendKeysChecked(((char)Keys.End).ToString(), token);
+                }
+                foreach (string raw in new[] { "WORDZZX", "0ZZX", "XZZG", "AGHJVJ1", "XZZP1", "ZZZZX" })
+                {
+                    FreshField();
+                    menu = false;
+                    SendKeysChecked(raw, token);
+                    await Task.Delay(480, token);
+                    if (!FocusedChat() || chat.Text != raw.ToLowerInvariant() || menu)
+                        throw new InvalidOperationException("word boundary");
+                }
+                Log("left word boundary unchanged n=6");
+                FreshField();
+                await Measure("word-start", "A ZZX", "a OK", 1, token);
                 // Negative cases must leave the original letters and space intact.
                 foreach (var raw in new[] { "vpn", "Vpn", "vPn", "VpN", "vpn ", "Vpn ", "VPS", "Vps", "GHJVJ1" })
                 {
-                    chat.Clear();
+                    FreshField();
                     foreach (char ch in raw)
                         SendKeysChecked(char.ToUpperInvariant(ch).ToString(), token, shift: char.IsUpper(ch));
                     await WaitFor(() => chat.Text == raw, token);
@@ -451,6 +557,7 @@ internal sealed class LabWindow : Form, IMessageFilter
                     if (chat.Text != raw || menu) throw new InvalidOperationException("case mismatch expanded");
                 }
                 Log("case mismatches unchanged n=9");
+                FreshField();
                 await Measure("rich-space", "ZZR ", "Тест ", 15, token);
                 await Measure("longer-alias", "ZZP1", "Extended", 20, token);
                 if (downs != 0 || ups != 0 || sent != 0) throw new InvalidOperationException();
@@ -471,6 +578,7 @@ internal sealed class LabWindow : Form, IMessageFilter
                     SendKeysChecked(new string('A', 50), token);
                     await WaitFor(() => chat.TextLength == 50, token);
                 }
+                SendKeysChecked(((char)Keys.End).ToString(), token);
                 for (int i = 0; i < 1000; i++)
                 {
                     chat.Clear(); SendKeysChecked("ZZX", token);
@@ -482,7 +590,12 @@ internal sealed class LabWindow : Form, IMessageFilter
                     menu = false; chat.Clear(); SendKeysChecked("ZZG", token);
                     await WaitFor(() => menu && chat.TextLength == 3, token);
                     SendKeysChecked("\r", token, (i & 1) != 0);
-                    await WaitFor(() => chat.Text == "One", token);
+                    try { await WaitFor(() => chat.Text == "One", token); }
+                    catch (TimeoutException)
+                    {
+                        Log($"menu timeout empty={chat.TextLength == 0} unchanged={chat.Text == "zzg"} second={chat.Text == "Two"}");
+                        throw;
+                    }
                     choices++;
                 }
                 await Task.Delay(250, token);

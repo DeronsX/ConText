@@ -1,0 +1,62 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+
+// CI only. Two copies of the actual release package, fresh portable profile,
+// no hooks, no external input. Never targets a process outside the test root.
+[SupportedOSPlatform("windows")]
+internal static class WindowsUpgrade
+{
+    [DllImport("user32.dll", ExactSpelling=true)]
+    static extern bool PostMessageW(nint hwnd, uint msg, nint w, nint l);
+    static Process Start(string dir, params string[] args)
+    {
+        var psi = new ProcessStartInfo(Path.Combine(dir,"ConText.exe"))
+            { WorkingDirectory = dir, UseShellExecute = false };
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+        return Process.Start(psi) ?? throw new IOException();
+    }
+    static void CloseTestApp(Process p, string dir)
+    {
+        if (!string.Equals(p.MainModule!.FileName, Path.Combine(dir,"ConText.exe"), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Unexpected test process");
+        if (!SpinWait.SpinUntil(() => { p.Refresh(); return p.MainWindowHandle != 0; }, 30000))
+            throw new IOException("Test window did not start");
+        // Exercise the app's own graceful shutdown handler on this HWND only.
+        if (!PostMessageW(p.MainWindowHandle, 0x0016, 1, 0) || !p.WaitForExit(20000) || p.ExitCode != 0)
+            throw new IOException("Test shutdown failed");
+    }
+    public static void Verify(string temp, string zip, string version, Action<bool,string> check)
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
+        var root = Path.Combine(temp, "portable");
+        var session = Path.Combine(root, ".context-update-"+Guid.NewGuid().ToString("N"));
+        var source = Path.Combine(session, "incoming");
+        UpdateFiles.Extract(zip, root, version, default);
+        UpdateFiles.Extract(zip, source, version, default);
+        Directory.CreateDirectory(Path.Combine(root, "config"));
+        File.WriteAllText(Path.Combine(root,"config","settings.json"),
+            """{"Hook":false,"Sounds":false,"SearchKey":"","PauseKey":"","BackupHours":0}""");
+        string marker = Path.Combine(root, "README.md");
+        File.WriteAllText(marker,"before");
+        string custom = Path.Combine(root,"config","user.txt");
+        File.WriteAllText(custom, "user");
+        using var parent = Start(root, "--no-hook", "--no-update-check");
+        if (!parent.WaitForInputIdle(30000)) throw new IOException("Startup timeout");
+        string id = Guid.NewGuid().ToString("N");
+        using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\ConText-" + id);
+        string[] args = ["--apply-update",parent.Id.ToString(),id];
+        using var worker = Start(source, args);
+        check(ready.WaitOne(30000) && !worker.HasExited,"worker handshake");
+        using var second = Start(source, args);
+        check(second.WaitForExit(15000) && second.ExitCode == 2, "second update refused");
+        CloseTestApp(parent,root);
+        check(worker.WaitForExit(90000) && worker.ExitCode == 0 && File.Exists(Path.Combine(session,"complete")),
+            "worker replaced files and restarted WPF");
+        using var restarted = Process.GetProcessesByName("ConText").Single(p => !p.HasExited &&
+            string.Equals(p.MainModule?.FileName,Path.Combine(root,"ConText.exe"),StringComparison.OrdinalIgnoreCase));
+        CloseTestApp(restarted,root);
+        check(File.ReadAllText(custom) == "user" && File.ReadAllText(marker) != "before" &&
+            File.ReadAllText(Path.Combine(session,"backup","README.md")) == "before", "real restart preserves portable profile");
+    }
+}

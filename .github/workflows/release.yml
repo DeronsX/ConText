@@ -1,22 +1,57 @@
-name: Automatic Release
-
+name: ConText Windows
 on:
   push:
-    tags:
-      - 'v*'
-
+    branches: [main]
+    tags: ['v*']
 permissions:
-  contents: write
-
+  contents: read
+concurrency:
+  group: context-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  release:
+  windows:
     runs-on: windows-latest
-
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      DOTNET_NOLOGO: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      PYTHONUTF8: 1
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Create Release
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify stable version and build Windows projects
+        shell: pwsh
+        run: |
+          $v = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          if ($v -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Invalid version' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$v") { throw 'Tag mismatch' }
+          "VERSION=$v" >> $env:GITHUB_ENV
+          dotnet restore ConText.slnx --locked-mode
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build ConText.slnx -c Release --no-restore
+      - name: Locate x64 NSIS on disposable runner
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS"
+          if (!(Test-Path "$nsis\makensis.exe") -or !(Test-Path "$nsis\Stubs\lzma-amd64-unicode")) {
+            choco install nsis --version=3.11 --force --allow-downgrade --no-progress -y
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $nsis >> $env:GITHUB_PATH
+      - name: Run tests and build portable package and installer
+        run: python Packaging/build.py
+      - name: Check recovery, data isolation and WPF restart on Windows
+        run: dotnet run --project Tests --no-build -c Release -- --update-smoke "out/ConText-v$env:VERSION-Portable-win-x64.zip" "$env:VERSION"
+      - name: Verify archive and metadata
+        run: python Packaging/release.py --check --from-build out
+      - name: Publish verified GitHub release
+        if: github.ref_type == 'tag'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${{ github.ref_name }}" --generate-notes
+          GH_TOKEN: ${{ github.token }}
+        run: python Packaging/release.py --from-build out

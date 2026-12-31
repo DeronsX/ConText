@@ -8,7 +8,7 @@ lab = out / 'lab-bin'
 src = root / 'diagnostics/WindowsLab'
 assert (folder/'ConText.exe').exists()
 subprocess.run(['dotnet','publish',src,'-c','Release','--no-restore','-p:DebugType=None','-o',lab],check=True)
-archive = out/'ConText-v1.2.0-WindowsLab-win-x64.zip'
+archive = out/'ConText-v1.3.0-WindowsLab-win-x64.zip'
 with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:
     for f in folder.rglob('*'):
         if f.is_file() and (f.suffix.lower() in ['.db','.context','.wav','.atext','.log'] or f.name=='settings.json'):

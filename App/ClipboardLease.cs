@@ -16,8 +16,34 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
     [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32.dll")] static extern nint GetOpenClipboardWindow();
     readonly uint marker = RegisterClipboardFormat("ConText.Lease.v1");
+    readonly uint exclude = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+    readonly uint history = RegisterClipboardFormat("CanIncludeInClipboardHistory");
+    readonly uint cloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
+    static readonly byte[] Disabled = new byte[sizeof(uint)];
+    static readonly byte[] Excluded = BitConverter.GetBytes(1);
     bool OwnsClipboard() => GetClipboardOwner() == owner && sequence != 0 &&
         GetClipboardSequenceNumber() == sequence && (!marked || IsClipboardFormatAvailable(marker));
+    // Only while holding OpenClipboard. Windows can increment the sequence
+    // after WM_RENDERFORMAT returns, e.g. when it synthesizes another format.
+    // Never mistake a delayed rendering of our own text for a new user copy.
+    bool OwnsOpenClipboard()
+    {
+        if (OwnsClipboard()) return true;
+        if (!marked || current is not { } item || GetClipboardOwner() != owner ||
+            !IsClipboardFormatAvailable(marker)) return false;
+        var handle = GetClipboardData(marker);
+        if (handle == 0 || GlobalSize(handle) < (nuint)item.Id.Length) return false;
+        var ptr = GlobalLock(handle);
+        if (ptr == 0) return false;
+        try
+        {
+            for (int i = 0; i < item.Id.Length; i++)
+                if (Marshal.ReadByte(ptr, i) != item.Id[i]) return false;
+            sequence = GetClipboardSequenceNumber();
+            return true;
+        }
+        finally { GlobalUnlock(handle); }
+    }
     [DllImport("user32.dll", SetLastError = true)] static extern uint EnumClipboardFormats(uint previous);
     [DllImport("user32.dll")] static extern nint GetClipboardData(uint fmt);
     [DllImport("user32.dll")] static extern nint SetClipboardData(uint fmt, nint data);
@@ -32,14 +58,32 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
     int token;
     bool disposed, marked;
     Task<SnapshotData?>? reading;
-    Publication? current;
+    volatile Publication? current;
+
+    // From the input thread only enqueue work. No clipboard I/O or waiting
+    // inside a hook. Bind each request to the exact publication it observed.
+    public void UserActivity(Func<Action,bool> post, bool switching, bool paste = false)
+    {
+        if (current is not { } observed) return;
+        post(() =>
+        {
+            if (disposed || current != observed || !observed.Sent ||
+                (!switching && !paste && !observed.CanReplace)) return;
+            if (switching && observed.Window == GetForegroundWindow()) return;
+            observed.CanReplace = true;
+            observed.Read.TrySetResult();
+            if (Restore()) token++;
+        });
+    }
 
     // Windows requests each advertised format at most once. Only an identifiable
     // reader in the recipient process can shorten the conservative timeout.
-    sealed class Publication(Dictionary<uint, byte[]> formats, uint pid)
+    sealed class Publication(Dictionary<uint, byte[]> formats, Target target)
     {
+        public readonly byte[] Id = Guid.NewGuid().ToByteArray();
         public readonly Dictionary<uint, byte[]> Pending = formats;
-        public readonly uint Pid = pid;
+        public readonly uint Pid = target.Pid;
+        public readonly nint Window = target.Hwnd;
         public readonly TaskCompletionSource Read = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Sent, CanReplace;
     }
@@ -162,11 +206,11 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
         var formats = new Dictionary<uint, byte[]> { [13] = Encoding.Unicode.GetBytes(text + "\0") };
         if (html != null) formats[RegisterClipboardFormat("HTML Format")] = Encoding.UTF8.GetBytes(SafeMarkup.ClipboardHtml(html) + "\0");
         if (rtf != null) formats[RegisterClipboardFormat("Rich Text Format")] = Encoding.Latin1.GetBytes(rtf + "\0");
-        if (formats.ContainsKey(0) || marker == 0) return false;
+        if (formats.ContainsKey(0) || marker == 0 || exclude == 0 || history == 0 || cloud == 0) return false;
 
         // Preserve the very first snapshot throughout a burst of pastes.
         if (!await Open(valid)) return false;
-        bool reuse = saved != null && OwnsClipboard();
+        bool reuse = saved != null && OwnsOpenClipboard();
         if (reuse && current is { Sent: true, CanReplace: false })
         {
             // Do not overwrite an unread paste or delete another abbreviation.
@@ -187,18 +231,23 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
             if (GetClipboardSequenceNumber() != expected) { CloseClipboard(); return false; }
             saved = snapshot.Blocks;
         }
-        var item = new Publication(formats, target.Pid);
+        var item = new Publication(formats, target);
         bool emptied = false, ready = false, queued = false;
+        int ticket = 0;
         try
         {
             try
             {
                 if (!valid() || !target.Same || !EmptyClipboard()) return false;
                 emptied = true;
+                ticket = ++token;
                 current?.Pending.Clear();
                 current = item;
-                marked = Put(marker, [1, 0]);
-                ready = marked && formats.Keys.All(Offer);
+                marked = Put(marker, item.Id);
+                // Publish the Windows privacy flags eagerly, before advertising
+                // any template format. Do not send Ctrl+V if a flag failed.
+                ready = marked && Put(exclude, Excluded) && Put(history, Disabled) &&
+                    Put(cloud, Disabled) && formats.Keys.All(Offer);
             }
             finally
             {
@@ -218,7 +267,7 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
             if (emptied)
             {
                 item.Sent = queued;
-                _ = RestoreAfter(++token, item, Math.Clamp(delay, 50, 5000));
+                _ = RestoreAfter(ticket, item, Math.Clamp(delay, 0, 5000));
             }
             else if (!reuse) saved = null;
         }
@@ -234,12 +283,17 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
                 try { await item.Read.Task.WaitAsync(TimeSpan.FromSeconds(3)); }
                 catch (TimeoutException) { if (token == ticket) TraceLog.Write("clipboard", "unconfirmed-read"); }
                 if (ticket != token || disposed) return;
-                await Task.Delay(delay);
+                if (delay > 0) await Task.Delay(delay);
             }
-            for (int n = 0; n < 20 && token == ticket && !disposed; n++)
+            // Opening the clipboard can fail while the recipient is still
+            // reading. Back off without blocking input. Stop on supersession.
+            int retryMs = 8;
+            for (int attempt = 0; attempt < 32 && token == ticket && !disposed; attempt++)
             {
                 if (Restore()) return;
-                await Task.Delay(40);
+                if (retryMs == 8) TraceLog.Write("clipboard", "restore-pending");
+                await Task.Delay(retryMs);
+                retryMs = Math.Min(retryMs * 2, 1000);
             }
             if (token == ticket && !disposed) TraceLog.Write("clipboard", "restore-timeout");
         }
@@ -251,8 +305,9 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
         if (!OpenClipboard(owner)) return false;
         try
         {
-            if (!OwnsClipboard()) { current = null; saved = null; TraceLog.Write("clipboard", "new-owner-or-sequence"); return true; }
+            if (!OwnsOpenClipboard()) { current = null; saved = null; TraceLog.Write("clipboard", "new-owner-or-sequence"); return true; }
             if (!EmptyClipboard()) return false;
+            current?.Pending.Clear();
             current = null; marked = false;
             bool ok = true;
             foreach (var pair in saved) ok &= Put(pair.Key, pair.Value);

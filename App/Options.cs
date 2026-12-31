@@ -50,10 +50,10 @@ public partial class MainWindow
                     Num("Ожидание продолжения сокращения, мс", cfg.PrefixDelay, 60, 500, v => cfg.PrefixDelay = (int)v, 10),
                     Check("Учитывать скорость набора при общем начале сокращений", cfg.AdaptivePrefix, v => cfg.AdaptivePrefix = v),
                     Label("Только для совпадающих начал. При медленном наборе пауза может увеличиться до 400 мс. Пробел подтверждает выбор сразу.", "Muted", 13).Gap(bottom: 10),
-                    Num("Возвращать буфер через, мс", cfg.RestoreDelay, 50, 2500, v => cfg.RestoreDelay = (int)v, 10),
+                    Num("Задержка возврата буфера после чтения, мс", cfg.PostReadDelay, 0, 5000, v => cfg.PostReadDelay = (int)v, 10),
                     Label("Для новых шаблонов", "Lilac").Gap(top: 10, bottom: 8),
                     Field("Активация", Combo(activations, activations[(int)cfg.Trigger], v => cfg.Trigger = (Trigger)Array.IndexOf(activations, v))),
-                    Label("Регистр букв в сокращениях учитывается всегда.", "Muted", 13).Gap(bottom: 6), Check("На границе слова", cfg.Boundary, b => cfg.Boundary = b), Check("Обе раскладки RU / EN", cfg.AnyLayout, b => cfg.AnyLayout = b)); break;
+                    Label("Сокращения распознаются с начала слова с учётом регистра.", "Muted", 13).Gap(bottom: 6), Check("Обе раскладки RU / EN", cfg.AnyLayout, b => cfg.AnyLayout = b)); break;
                 case 2:
                     Add(Field("Быстрый поиск", Input(cfg.SearchKey, v => cfg.SearchKey = v)), Field("Пауза и возобновление", Input(cfg.PauseKey, v => cfg.PauseKey = v)), Label("Пример сочетания  Ctrl+Shift+Space. Очистите поле, чтобы отключить сочетание.", "Muted")); break;
                 case 3:
@@ -125,8 +125,8 @@ public partial class MainWindow
                     }
                     break;
                 case 9:
-                    var version = Label("ConText 1.2.0");
-                    version.Inlines.Add(new System.Windows.Documents.Run("  by Derons") { FontSize = 11, FontWeight = FontWeights.Normal, Foreground = BrushOf("Muted") });
+                    var version = Label("ConText " + CurrentVersion);
+                    version.Inlines.Add(new System.Windows.Documents.Run("  By Derons") { FontSize = 11, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Italic, Foreground = AuthorBrush() });
                     Add(Line(version, Label("  ·  Windows x64", "Muted", 13)).Gap(bottom: 16),
                         Label("Текстовые шаблоны и автоподстановка\nОфлайн, без телеметрии.\n\nCtrl+N   Создать шаблон\nCtrl+F   Найти\nCtrl+S   Сохранить\nCtrl+D   Дублировать\n\nЛицензии находятся в папке Licenses."));
                     break;

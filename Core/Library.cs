@@ -29,7 +29,7 @@ public sealed record Entry
     public ContentMode Mode { get; init; }
     // Legacy serialization field. All expansion keys now match ordinally.
     public bool Exact { get; init; } = true;
-    public bool Boundary { get; init; }
+    public bool Boundary { get; init; } = true; // Legacy field. The matcher always checks the left boundary.
     public bool Keep { get; init; }
     public bool AnyLayout { get; init; }
     public string Delimiter { get; init; } = ";";

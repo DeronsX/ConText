@@ -10,7 +10,7 @@ static class RichBody
 {
     public static FlowDocument Load(string? html, string plain = "")
     {
-        var doc = new FlowDocument { PagePadding = new(4), FontFamily = new FontFamily(new Uri("pack://application:,,,/"), "Segoe UI, ./Assets/#Manrope, Segoe UI Emoji, ./Assets/#Noto Emoji"), FontSize = 15 };
+        var doc = new FlowDocument { PagePadding = new(4), FontFamily = TemplateFace, FontWeight = FontWeights.Normal, FontSize = 15 };
         if (html == null)
         {
             doc.Blocks.Add(new Paragraph(new Run(plain)) { Margin = new(0) }); return doc;
@@ -29,7 +29,7 @@ static class RichBody
                             break;
                         case "font-family":
                             var name = v.Split(',')[0].Trim(' ', '\'');
-                            if (name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')) el.FontFamily = new(name);
+                            if (name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')) el.FontFamily = name == "Agency FB" ? TemplateFace : new(name);
                             break;
                         case "font-weight" when v is "bold" or "600" or "700" or "800" or "900": el.FontWeight = FontWeights.Bold; break;
                         case "font-style" when v == "italic": el.FontStyle = FontStyles.Italic; break;
@@ -143,7 +143,7 @@ static class RichBody
             }
             if (e.FontStyle == FontStyles.Italic) b.Append("font-style:italic;");
             if (e.FontWeight.ToOpenTypeWeight() >= 600) b.Append("font-weight:bold;");
-            if (e is Run) b.Append("font-family:").Append(WebUtility.HtmlEncode(e.FontFamily.Source)).Append(";font-size:").Append(e.FontSize.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
+            if (e is Run) b.Append("font-family:").Append(WebUtility.HtmlEncode(e.FontFamily.Source == TemplateFace.Source ? "Agency FB" : e.FontFamily.Source)).Append(";font-size:").Append(e.FontSize.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
             if (e.ReadLocalValue(TextElement.ForegroundProperty) != DependencyProperty.UnsetValue && e.Foreground is SolidColorBrush fg) b.Append($"color:#{fg.Color.R:X2}{fg.Color.G:X2}{fg.Color.B:X2};");
             if (e.Background is SolidColorBrush bg) b.Append($"background-color:#{bg.Color.R:X2}{bg.Color.G:X2}{bg.Color.B:X2};");
             b.Append("\">");

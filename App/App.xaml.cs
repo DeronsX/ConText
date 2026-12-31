@@ -22,12 +22,19 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += (_, a) => { TraceLog.Fault("task", a.Exception); a.SetObserved(); };
         try
         {
+            if (e.Args.FirstOrDefault() == "--apply-update")
+            {
+                Shutdown(UpdateWorker.Run(e.Args));
+                return;
+            }
+            bool upgraded = e.Args.FirstOrDefault() == "--updated";
+            if (!upgraded && UpdateWorker.Running()) { Shutdown(2); return; }
             Lab.Init(e.Args);
             System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             singleton = new Mutex(true, @"Local\ConText-v1", out bool first);
             if (!first)
             {
-                if (!Lab.Active) MessageBox.Show("ConText уже работает. Откройте окно через значок в трее.", "ConText");
+                if (!Lab.Active && !e.Args.Contains("--updated")) MessageBox.Show("ConText уже работает. Откройте окно через значок в трее.", "ConText");
                 Shutdown(2); return;
             }
             if (Lab.Active || e.Args.Contains("--diagnostics")) TraceLog.Start(Paths.FileIn("logs", "debug.log"));
@@ -38,6 +45,7 @@ public partial class App : Application
             if (Lab.Active)
             {
                 prefs.Sounds = false;
+                if (e.Args.Contains("--clipboard-fixture")) prefs.Method = Paste.Clipboard;
                 prefs.SearchKey = prefs.PauseKey = "";
                 prefs.BackupHours = 0;
             }
@@ -50,8 +58,13 @@ public partial class App : Application
             var main = new MainWindow(prefs); MainWindow = main;
             if (!prefs.StartHidden && !e.Args.Contains("--tray")) main.Show();
             TraceLog.Write("startup", "ready", since: timer);
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+            {
+                if (upgraded) UpdateWorker.Confirm(e.Args);
+                if (!Lab.Active && !e.Args.Contains("--no-update-check")) main.StartUpdates();
+            });
         }
-        catch (Exception ex) { TraceLog.Fault("startup", ex); if (!Lab.Active) MessageBox.Show("Не удалось открыть ConText. Проверьте права записи и файлы данных.\n" + ex.Message, "ConText"); Shutdown(1); }
+        catch (Exception ex) { TraceLog.Fault("startup", ex); if (!Lab.Active && !e.Args.Contains("--updated")) MessageBox.Show("Не удалось открыть ConText. Проверьте права записи и файлы данных.\n" + ex.Message, "ConText"); Shutdown(1); }
     }
     protected override void OnExit(ExitEventArgs e) { TraceLog.Write("app", "exit", e.ApplicationExitCode); TraceLog.Stop(); singleton?.Dispose(); base.OnExit(e); }
 }
@@ -72,6 +85,7 @@ public partial class MainWindow : Window
     {
         p = preferences;
         InitializeComponent();
+        VersionText.Text = "ConText " + CurrentVersion;
         Width = Math.Clamp(p.W, MinWidth, Math.Max(MinWidth, SystemParameters.WorkArea.Width));
         Height = Math.Clamp(p.H, MinHeight, Math.Max(MinHeight, SystemParameters.WorkArea.Height));
         if (p.X >= SystemParameters.VirtualScreenLeft && p.X < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 120 &&
@@ -247,6 +261,7 @@ public partial class MainWindow : Window
     {
         if (quitting || confirm && !Leave()) return;
         quitting = true;
+        StopUpdates();
         TraceLog.Write("app", confirm ? "tray-exit" : "session-or-test-exit");
         SaveWindow(); backups.Stop(); resume.Stop(); SystemEvents.SessionSwitch -= Session; SystemEvents.UserPreferenceChanged -= Appearance;
         engine.Dispose(); Guard(FlushUsage); sound.Dispose(); tray.Visible = false; tray.Dispose(); db.Dispose(); Application.Current.Shutdown();

@@ -5,14 +5,14 @@
   <Style TargetType="TextBlock">
     <Setter Property="SnapsToDevicePixels" Value="False"/>
     <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
-    <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
+    <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
   </Style>
   <Style TargetType="Control" x:Key="ListText">
     <Setter Property="FontFamily" Value="{DynamicResource Face}"/>
     <Setter Property="FontSize" Value="{DynamicResource Size}"/>
     <Setter Property="FontWeight" Value="{DynamicResource Weight}"/>
     <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
-    <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
+    <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
     <Setter Property="TextOptions.TextHintingMode" Value="Fixed"/>
     <Setter Property="SnapsToDevicePixels" Value="True"/>
   </Style>
@@ -27,7 +27,7 @@
     <Setter Property="FontWeight" Value="{DynamicResource Weight}"/>
     <Setter Property="UseLayoutRounding" Value="True"/>
     <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
-    <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
+    <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
     <Setter Property="TextOptions.TextHintingMode" Value="Fixed"/>
     <Setter Property="SnapsToDevicePixels" Value="True"/>
   </Style>
@@ -244,7 +244,7 @@
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <DataTemplate x:Key="Row">
-    <DockPanel Opacity="{Binding Alpha}" MinHeight="28">
+    <DockPanel Opacity="{Binding Alpha}" MinHeight="30" TextElement.FontFamily="{DynamicResource TemplateFace}" TextElement.FontWeight="SemiBold">
      <Border DockPanel.Dock="Right" CornerRadius="7" Background="{DynamicResource Bg}" VerticalAlignment="Center" Padding="9,1" MinHeight="28" Margin="9,0,0,0" Visibility="{Binding HasKey}">
       <TextBlock Padding="1,3" Text="{Binding Badge}" FontWeight="SemiBold" FontSize="{DynamicResource DetailSize}" MaxWidth="140" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Lilac}"/>
      </Border>
@@ -253,9 +253,9 @@
     </DockPanel>
   </DataTemplate>
   <DataTemplate x:Key="QuickRow">
-   <StackPanel><TextBlock Padding="1,3" Text="{Binding Title}" FontWeight="{DynamicResource Weight}" TextTrimming="CharacterEllipsis"/>
+   <StackPanel TextElement.FontFamily="{DynamicResource TemplateFace}"><TextBlock Padding="1,3" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
     <TextBlock Padding="1,3" Text="{Binding Detail}" FontSize="{DynamicResource DetailSize}" Foreground="{DynamicResource Lilac}" TextTrimming="CharacterEllipsis"/>
-    <TextBlock Padding="1,3" Text="{Binding Preview}" FontSize="{DynamicResource DetailSize}" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis"/></StackPanel>
+    <TextBlock Padding="1,3" Text="{Binding Preview}" FontWeight="Normal" FontSize="{DynamicResource DetailSize}" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis"/></StackPanel>
   </DataTemplate>
  </Application.Resources>
 </Application>

@@ -24,7 +24,20 @@ public sealed class Matcher
 {
     sealed class Node
     {
-        public Dictionary<char, Node>? Children;
+        // Most suffixes have exactly one continuation. Allocate a map only at forks.
+        char first;
+        Node? child;
+        Dictionary<char,Node>? more;
+        public bool Branch => child!=null;
+        public Node? Get(char c) => c==first ? child : more?.GetValueOrDefault(c);
+        public Node Add(char c)
+        {
+            if (child==null) { first=c; return child=new Node(); }
+            if (first==c) return child;
+            more ??= [];
+            if (!more.TryGetValue(c,out var next)) more[c]=next=new Node();
+            return next;
+        }
         public List<(Entry Item, int Delete, string Key)>? Matches;
         public Dictionary<int,Entry[]>? Options;
     }
@@ -37,8 +50,9 @@ public sealed class Matcher
     readonly char[] buffer = new char[258];
     int length, capacity;
     bool atBoundary = true;
-    public Matcher(Catalog catalog)
+    public Matcher(Catalog? catalog)
     {
+        if (catalog==null) return;
         List<Node> collisions = [];
         foreach (var e in catalog.Library.Items.Where(e => catalog.Active(e) && e.Trigger != Trigger.Hotkey))
             foreach (var k in e.Keys.Where(k => k.Length > 0))
@@ -69,20 +83,9 @@ public sealed class Matcher
     {
         capacity = Math.Max(capacity, key.Length + 1);
         var next = forward;
-        foreach (var c in key)
-        {
-            var edge = next.Children ??= [];
-            if (!edge.TryGetValue(c, out var child)) edge[c] = child = new();
-            next = child;
-        }
-        var at = root;
-        for (int i = key.Length - 1; i >= 0; i--)
-        {
-            var c = key[i];
-            var edges = at.Children ??= [];
-            if (!edges.TryGetValue(c, out var child)) edges[c] = child = new();
-            at = child;
-        }
+        foreach (var c in key) next=next.Add(c);
+        var at=root;
+        for(int i=key.Length-1;i>=0;i--) at=at.Add(key[i]);
         if (at.Matches?.Count==1) collisions.Add(at);
         (at.Matches ??= []).Add((e, StringInfo.ParseCombiningCharacters(key).Length, key));
     }
@@ -120,8 +123,9 @@ public sealed class Matcher
             var n = forward;
             for (int i = j; i < length; i++)
             {
-                if (n.Children == null || !n.Children.TryGetValue(buffer[i], out n)) break;
-                if (i == length - 1 && n.Children != null) return true;
+                if (n.Get(buffer[i]) is not Node following) break;
+                n=following;
+                if (i == length - 1 && n.Branch) return true;
             }
         }
         return false;
@@ -132,7 +136,8 @@ public sealed class Matcher
         Hit? hit = null;
         for (int j = length - 1; j >= 0; j--)
         {
-            if (n.Children == null || !n.Children.TryGetValue(buffer[j], out n)) break;
+            if (n.Get(buffer[j]) is not Node following) break;
+            n=following;
             if (n.Matches == null || !StartsWord(j)) continue;
             foreach (var (item, delete, key) in n.Matches)
             {

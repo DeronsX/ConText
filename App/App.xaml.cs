@@ -22,6 +22,19 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += (_, a) => { TraceLog.Fault("task", a.Exception); a.SetObserved(); };
         try
         {
+            if (e.Args is ["--setup" or "--remove"])
+            {
+                singleton = new Mutex(true, @"Local\ConText-setup-v2", out bool singleSetup);
+                if (!singleSetup || UpdateWorker.Running())
+                {
+                    MessageBox.Show("Установка или обновление ConText уже выполняется.", "ConText");
+                    Shutdown(2); return;
+                }
+                Theme(new Look());
+                MainWindow = new SetupWindow(e.Args[0] == "--remove");
+                MainWindow.Show();
+                return;
+            }
             if (e.Args.FirstOrDefault() == "--apply-update")
             {
                 Shutdown(UpdateWorker.Run(e.Args));
@@ -81,11 +94,13 @@ public partial class MainWindow : Window
     bool paused, quitting, locked;
     DateTime? until;
     readonly HwndSource source;
+    readonly EventWaitHandle? closeRequest;
+    readonly RegisteredWaitHandle? closeListener;
     public MainWindow(Preferences preferences)
     {
         p = preferences;
         InitializeComponent();
-        VersionText.Text = "ConText " + CurrentVersion;
+        VersionText.Text = "ConText " + DisplayVersion;
         Width = Math.Clamp(p.W, MinWidth, Math.Max(MinWidth, SystemParameters.WorkArea.Width));
         Height = Math.Clamp(p.H, MinHeight, Math.Max(MinHeight, SystemParameters.WorkArea.Height));
         if (p.X >= SystemParameters.VirtualScreenLeft && p.X < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 120 &&
@@ -104,6 +119,16 @@ public partial class MainWindow : Window
         engine.Disabled += () => { if (!quitting) Pause(true); };
         engine.Completed += Used; engine.Warning += Notify;
         source.AddHook(Messages);
+        if (!Lab.Active && !Paths.Portable)
+        {
+            closeRequest = new EventWaitHandle(false,EventResetMode.AutoReset,SetupWindow.CloseEvent);
+            closeListener = ThreadPool.RegisterWaitForSingleObject(closeRequest,(_,_) =>
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!quitting && !Application.Current.Windows.OfType<Window>().Any(w=>w!=this && w.IsVisible))
+                        Quit(true);
+                }),null,Timeout.Infinite,false);
+        }
         tray = new Forms.NotifyIcon { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!), Text = "ConText", Visible = true };
         tray.DoubleClick += (_, _) => OpenMain();
         tray.MouseUp += (_, e) => { if (e.Button == Forms.MouseButtons.Right) TrayMenu(); };
@@ -133,7 +158,7 @@ public partial class MainWindow : Window
         }
         FitHeader();
         SizeChanged += (_, _) => FitHeader();
-        New.SizeChanged += (_, _) => FitHeader();
+
         Mini.Click += (_, _) => WindowState = WindowState.Minimized;
         Maxi.Click += (_, _) => Maximize(); Exit.Click += (_, _) => Close();
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && p.ToTray) Hide(); };
@@ -158,7 +183,12 @@ public partial class MainWindow : Window
             watchdog.Start();
         }
         if (p.Max) WindowState = WindowState.Maximized;
-        Loaded += (_, _) => Refresh();
+        void FirstDisplay(object sender,RoutedEventArgs args)
+        {
+            Loaded-=FirstDisplay;
+            Refresh();
+        }
+        Loaded+=FirstDisplay;
     }
     void DragTitle(object sender, MouseButtonEventArgs a) { if (a.ClickCount == 2) Maximize(); else if (a.ButtonState == MouseButtonState.Pressed) DragMove(); }
     void Maximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -282,10 +312,11 @@ public partial class MainWindow : Window
     {
         if (quitting || confirm && !Leave()) return;
         quitting = true;
+        closeListener?.Unregister(null); closeRequest?.Dispose();
         StopUpdates();
         TraceLog.Write("app", confirm ? "tray-exit" : "session-or-test-exit");
-        SaveWindow(); backups.Stop(); resume.Stop(); SystemEvents.SessionSwitch -= Session; SystemEvents.UserPreferenceChanged -= Appearance;
-        engine.Dispose(); Guard(FlushUsage); sound.Dispose(); tray.Visible = false; tray.Dispose(); db.Dispose(); Application.Current.Shutdown();
+        SaveWindow(); backups.Stop(); resume.Stop(); debounce.Stop(); usageTimer.Stop(); source.RemoveHook(Messages); SystemEvents.SessionSwitch -= Session; SystemEvents.UserPreferenceChanged -= Appearance;
+        engine.Dispose(); Guard(FlushUsage); sound.Dispose(); tray.Visible = false; tray.Icon?.Dispose(); tray.Dispose(); db.Dispose(); Application.Current.Shutdown();
     }
     // Keep counters current in memory, coalesce repeat hits into one SQLite transaction.
     readonly DispatcherTimer usageTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
@@ -308,11 +339,11 @@ public partial class MainWindow : Window
     async void Notify(string message)
     {
         Notice.Text = message; int n = ++noticeId;
-        if (!IsVisible) { tray.ShowBalloonTip(2500, "ConText", message, Forms.ToolTipIcon.Info); }
+        if (!IsVisible) { tray.ShowBalloonTip(2500, "ConText", message, Forms.ToolTipIcon.Info); Notice.Text=""; return; }
         await Task.Delay(5500); if (n == noticeId) Notice.Text = "";
     }
     void Guard(Action action)
     {
-        try { action(); } catch (OperationCanceledException) { } catch (Exception ex) { Notify("Ошибка · " + ex.GetType().Name); if (IsVisible) NoticeDialog(this,ex.Message); }
+        try { action(); } catch (OperationCanceledException) { return; } catch (Exception ex) { Notify("Ошибка · " + ex.GetType().Name); if (IsVisible) NoticeDialog(this,ex.Message); }
     }
 }

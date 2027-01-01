@@ -7,9 +7,12 @@ internal sealed class SoundBank : IDisposable
     [DllImport("winmm.dll")] static extern bool PlaySoundW(nint bytes, nint module, uint flags);
     GCHandle pin;
     long last;
+    int level;
     public void Load(Preferences p)
     {
+        if (pin.IsAllocated && p.Sounds && p.Volume==level) return;
         Dispose();
+        level=p.Volume;
         if (p.Sounds && p.Volume > 0) pin = GCHandle.Alloc(Synthesize(p.Volume), GCHandleType.Pinned);
     }
     // A single short, low-pitched tap with a soft attack and a damped tail.

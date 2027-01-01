@@ -108,7 +108,11 @@ public partial class MainWindow
                     {
                         var key = Names[i]; var hex = Box(BrushOf(key).ToString());
                         var chip = Btn("", () => hex.Text = PickColor(hex.Text) ?? hex.Text); chip.Width = 45; chip.SetResourceReference(BackgroundProperty, key);
-                        hex.Width = 126; hex.TextChanged += (_, _) => { try { ColorOf(hex.Text); l.Colors[key] = hex.Text; UpdateLook(); } catch { } };
+                        hex.Width = 126; hex.TextChanged += (_, _) =>
+                        {
+                            if (!TryColor(hex.Text,out _)) { hex.ToolTip="Пример цвета #9067F3"; return; }
+                            hex.ToolTip=null; l.Colors[key] = hex.Text; UpdateLook();
+                        };
                         Add(Pair(Label(captions[i]), Line(chip, hex.Gap(8))).Gap(bottom: 5));
                     }
                     Add(Wrap(Btn("Импорт темы", () => Safe(() =>
@@ -162,7 +166,7 @@ public partial class MainWindow
                     }
                     break;
                 case 9:
-                    var version = Label("ConText " + CurrentVersion);
+                    var version = Label("ConText " + DisplayVersion);
                     version.Inlines.Add(new System.Windows.Documents.Run("  By Derons") { FontSize = 11, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Italic, Foreground = AuthorBrush() });
                     Add(Line(version, Label("  ·  Windows x64", "Muted", 13)).Gap(bottom: 16),
                         Label("Текстовые шаблоны и автоподстановка\nОфлайн, без телеметрии.\n\nCtrl+N   Создать шаблон\nCtrl+F   Найти\nCtrl+S   Сохранить\nCtrl+D   Дублировать\n\nЛицензии находятся в папке Licenses."));

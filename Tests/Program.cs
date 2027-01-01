@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
 
+if (args is ["--benchmark"]) { Benchmark.Run(); return; }
 int passed = 0;
 void Check(bool ok, string label)
 {

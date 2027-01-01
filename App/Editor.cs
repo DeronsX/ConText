@@ -312,7 +312,12 @@ public partial class MainWindow
         w.Content = Fill(q.Gap(bottom: 10), null, list).Gap(16, 16, 16, 16); w.ContentRendered += (_, _) => { w.Activate(); q.Focus(); }; w.ShowDialog();
         if (picked == null) return;
         bool can = target.Valid && (target.Same || Native.SetForegroundWindow(target.Hwnd));
-        await Task.Delay(90);
+        for(int i=0;can && !target.Same && i<12;i++)
+        {
+            var foreground=Native.GetForegroundWindow();
+            if (foreground!=0 && foreground!=target.Hwnd) break;
+            await Task.Delay(10);
+        }
         if (can && target.Same && !paused) engine.Insert(target, new(picked, 0, ""));
         else if (Decide(null, "Нет безопасного поля ввода", "Скопировать выбранный текст в буфер обмена?", "Копировать", "Отмена") == 0) Guard(() => Clipboard.SetText(FieldWindow.Resolve(null,catalog,picked,engine.UserClipboard).Text));
     }

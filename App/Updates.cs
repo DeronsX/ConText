@@ -6,6 +6,7 @@ namespace ConText;
 
 public partial class MainWindow
 {
+    internal static readonly string DisplayVersion = typeof(MainWindow).Assembly.GetName().Version!.ToString(2);
     static readonly string CurrentVersion = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
     static Brush AuthorBrush() { var b = BrushOf("Muted").Clone(); b.Opacity = .64; return b; }
     Window? updateOffer;
@@ -14,7 +15,7 @@ public partial class MainWindow
 
     internal void StartUpdates()
     {
-        _ = Task.Run(() => { try { UpdateWorker.Cleanup(); } catch { /* A later start can retry cleanup. */ } });
+        _ = Task.Run(() => { try { UpdateWorker.Cleanup(); } catch (Exception ex) { TraceLog.Fault("update-cleanup",ex); } });
         _ = CheckFeed(false);
     }
     void StopUpdates()
@@ -91,14 +92,14 @@ public partial class MainWindow
         var bar = new ProgressBar { Height = 5, Maximum = 100, Visibility = Visibility.Collapsed }.Ref(ForegroundProperty,"Lilac").Ref(BackgroundProperty,"Line");
         bool downloading = false, ready = false;
         var later = Btn("Позже", w.Close);
-        var accept = Btn("Обновить", () => { }, "Primary");
+        var accept = new Button { Content="Обновить", Style=(Style)FindResource("Primary") };
         w.Content = Stack(Heading("Доступно обновление"), message, bar.Gap(top: 10),
             Wrap(accept.Gap(0, 12, 8), later.Gap(top: 12))).Gap(20, 20, 20, 18);
         void Discard()
         {
             if (session is not string dir) return;
             session = null;
-            _ = Task.Run(() => { try { Directory.Delete(dir, true); } catch { } });
+            _ = Task.Run(() => { try { Directory.Delete(dir, true); } catch (Exception ex) { TraceLog.Fault("remove-session",ex); } });
         }
         w.Closing += (_, e) => { if (handingOff && !quitting) e.Cancel = true; };
         w.Closed += (_, _) =>

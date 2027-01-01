@@ -111,7 +111,7 @@ def release():
         else:
             subprocess.run([sys.executable, "Packaging/build.py"], cwd=src, check=True)
             build = src / "out"
-        installer = build / f"ConText-{tag}-Setup-win-x64.exe"
+        installer = build / f"ConText-{version}-Setup.exe"
         portable = build / f"ConText-{tag}-Portable-win-x64.zip"
         verify(installer, portable, src)
         if not args.from_build:
@@ -132,7 +132,7 @@ def release():
     gh = ["gh", "release"]
     common = [tag, "--repo", REPO]
     subprocess.run([*gh, "create", *common, "--target", commit, "--verify-tag", "--draft", "--title",
-                    "ConText " + version, "--notes-file", str(notes)], check=True)
+                    "ConText 2.0 — Performance & Stability Update" if version=="2.0.0" else "ConText " + version, "--notes-file", str(notes)], check=True)
     subprocess.run([*gh, "upload", *common, *map(str, assets)], check=True)
     draft = json.loads(read(*gh, "view", *common, "--json", "apiUrl,isDraft,targetCommitish"))
     check(draft["isDraft"] and draft["targetCommitish"] == commit, "Unexpected draft target")

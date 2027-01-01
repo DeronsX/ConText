@@ -25,6 +25,7 @@ public sealed record FieldSpec
     public static Guid Key(Match m) => Guid.ParseExact(m.Groups[1].Value, "N");
     public static string Display(Entry item)
     {
+        if (item.Fields.Length==1) return item.Text.Replace(item.Fields[0].Token,"‹"+item.Fields[0].Name+"›",StringComparison.OrdinalIgnoreCase);
         var labels=item.Fields.ToDictionary(f=>f.Id,f=>"‹"+f.Name+"›");
         return Tokens.Replace(item.Text,m=>labels.GetValueOrDefault(Key(m),"‹Поле›"));
     }
@@ -98,6 +99,7 @@ public sealed class FieldSession
 {
     readonly Dictionary<Guid,FieldSpec> specs = [];
     readonly Dictionary<Guid,string> automatic = [];
+    readonly bool direct;
     readonly Dictionary<string,FieldSpec> legacy = new(StringComparer.OrdinalIgnoreCase);
     readonly Catalog catalog;
     readonly Entry entry;
@@ -109,6 +111,27 @@ public sealed class FieldSession
     public FieldSession(Catalog source, Entry item, Func<string> readClipboard, DateTime? timestamp = null)
     {
         catalog = source; entry = item; clipboard = readClipboard; now = timestamp ?? DateTime.Now;
+        // The common case contains only explicit manual fields. Parse exactly
+        // once, and never interpret text supplied by the user as another token.
+        if (item.Fields.Length!=0 && item.Fields.All(f=>f.Manual))
+        {
+            int offset=0;
+            foreach (Match token in FieldSpec.Tokens.Matches(item.Text))
+            {
+                string literal=item.Text[offset..token.Index];
+                var key=FieldSpec.Key(token);
+                if (literal.Contains("{{") || item.Fields.FirstOrDefault(x=>x.Id==key) is not { } field) break;
+                if (literal.Length>0) Parts.Add(new(literal));
+                Parts.Add(new("",field)); specs.TryAdd(field.Id,field);
+                offset=token.Index+token.Length;
+            }
+            if (offset!=0 && !item.Text.AsSpan(offset).Contains("{{",StringComparison.Ordinal))
+            {
+                if (offset<item.Text.Length) Parts.Add(new(item.Text[offset..]));
+                direct=true; return;
+            }
+            Parts.Clear(); specs.Clear();
+        }
         // A random temporary delimiter never appears in the stored template.
         var marker = Guid.NewGuid().ToString("N");
         string Collect(FieldSpec field)
@@ -144,6 +167,17 @@ public sealed class FieldSession
         var normalized = new Dictionary<Guid,string>(automatic);
         foreach (var field in Manual)
             normalized[field.Id] = field.Normalize(entered.GetValueOrDefault(field.Id,field.Default));
+        if (direct)
+        {
+            var output=new System.Text.StringBuilder(entry.Text.Length);
+            foreach(var part in Parts)
+            {
+                var chunk=part.Field==null?part.Literal:normalized[part.Field.Id];
+                if (chunk.Length>4_000_000-output.Length) throw new InvalidDataException("Слишком длинный результат.");
+                output.Append(chunk);
+            }
+            return new(output.ToString(),0);
+        }
         return new Variables(catalog,(name,_)=>normalized[legacy[name].Id],f => normalized[f.Id]).Render(entry);
     }
 }

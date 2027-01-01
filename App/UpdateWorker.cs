@@ -6,7 +6,7 @@ namespace ConText;
 // caller-supplied installation path, command, script or elevated process.
 internal static class UpdateWorker
 {
-    const string LockName = @"Local\ConText-update-v1";
+    internal const string LockName = @"Local\ConText-update-v1";
     const string Prefix = ".context-update-";
     public static string CreateSession() => Directory.CreateDirectory(
         Path.Combine(AppContext.BaseDirectory, Prefix + Guid.NewGuid().ToString("N"))).FullName;

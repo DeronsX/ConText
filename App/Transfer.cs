@@ -46,9 +46,9 @@ public partial class MainWindow
                 int c = choice == 3 ? Decide(this, "Совпадение", e.Title + " · " + e.Badge, "Оставить оба", "Пропустить", "Заменить", "Отмена") : choice;
                 return c switch { 0 => Resolution.KeepAll, 1 => Resolution.Skip, 2 => Resolution.Replace, _ => Resolution.Cancel };
             });
-            if (Commit(merged, null, true)) { Switch(views[0]); Notify("Импорт завершён"); }
+            if (Commit(merged, null, true)) { if (p.View!=views[0] || Search.Text.Length!=0) Switch(views[0]); Notify("Импорт завершён"); }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { return; }
         catch (Exception ex) { NoticeDialog(this, "Не удалось импортировать файл.\n" + ex.Message, "ConText"); }
     }
     void ExportData(Library data)

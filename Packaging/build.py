@@ -17,7 +17,7 @@ run('dotnet','run','--project','Tests','--no-restore','-c','Release','--',*sys.a
 run('dotnet','publish','App','-c','Release','-r','win-x64','--no-restore','--self-contained','true','-o',folder,'-p:DebugType=None')
 for d in ['config','data','sounds','themes','backups','logs']:
     (folder/d).mkdir()
-for doc in root.glob('*.md'):shutil.copy(doc,folder)
+for doc in ('README.md','ARCHITECTURE.md','ATEXT.md','DEPENDENCIES.md','TESTING.md'):shutil.copy(doc,folder)
 shutil.copytree('Licenses',folder/'Licenses')
 assert not any(f.suffix.lower() in ['.atext','.db','.pdb','.context','.wav'] for f in folder.rglob('*'))
 inventory=folder/'ConText.files.txt'
@@ -36,6 +36,6 @@ archive=out/f'ConText-v{version}-Portable-win-x64.zip'
 with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     for f in allfiles:z.write(f,f.relative_to(out))
 with zipfile.ZipFile(archive) as z:assert z.testzip() is None
-run("makensis",'-V2' if os.name!='nt' else '/V2','Packaging/ConText.nsi')
-for f in [archive,out/f'ConText-v{version}-Setup-win-x64.exe',folder/'ConText.exe']:
+run("makensis",'-V2' if os.name!='nt' else '/V2','-INPUTCHARSET' if os.name!='nt' else '/INPUTCHARSET','UTF8','Packaging/ConText.nsi')
+for f in [archive,out/f'ConText-{version}-Setup.exe',folder/'ConText.exe']:
     print(f.name, f.stat().st_size,hashlib.sha256(f.read_bytes()).hexdigest())

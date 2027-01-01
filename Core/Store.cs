@@ -29,30 +29,34 @@ public sealed class Store : IDisposable
         BackupDir = backups;
         bool existing = File.Exists(path) && new FileInfo(path).Length > 0;
         db = Open(path);
-        CheckDb(db);
-        using var version = Sql(db, "PRAGMA user_version");
-        var n = (long)version.ExecuteScalar()!;
-        if (n > 2) throw new InvalidDataException("База создана в более новой версии.");
-        if (n == 1)
+        try
         {
-            // Validate and back up the old profile before advancing the
-            // schema marker. The flat entry rows need no destructive rewrite.
-            Read(db);
-            Directory.CreateDirectory(BackupDir);
-            string dest = Path.Combine(BackupDir, "ConText-pre-1.4-" + Guid.NewGuid().ToString("N") + ".db");
-            using (var copy = Open(dest + ".partial")) { db.BackupDatabase(copy); CheckDb(copy); }
-            File.Move(dest + ".partial", dest);
-            using var tx = db.BeginTransaction();
-            using var change = Sql(db, "PRAGMA user_version=2;",tx);
-            change.ExecuteNonQuery(); tx.Commit();
+            CheckDb(db);
+            using var version = Sql(db, "PRAGMA user_version");
+            var n = (long)version.ExecuteScalar()!;
+            if (n > 2) throw new InvalidDataException("База создана в более новой версии.");
+            if (n == 1)
+            {
+                // Validate and back up the old profile before advancing the
+                // schema marker. The flat entry rows need no destructive rewrite.
+                Read(db);
+                Directory.CreateDirectory(BackupDir);
+                string dest = Path.Combine(BackupDir, "ConText-pre-1.4-" + Guid.NewGuid().ToString("N") + ".db");
+                using (var copy = Open(dest + ".partial")) { db.BackupDatabase(copy); CheckDb(copy); }
+                File.Move(dest + ".partial", dest);
+                using var tx = db.BeginTransaction();
+                using var change = Sql(db, "PRAGMA user_version=2;",tx);
+                change.ExecuteNonQuery(); tx.Commit();
+            }
+            if (n == 0)
+            {
+                if (existing) Backup();
+                using var tx = db.BeginTransaction();
+                using var migration = Sql(db, "CREATE TABLE entries(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE meta(header TEXT); PRAGMA user_version=2;", tx);
+                migration.ExecuteNonQuery(); tx.Commit();
+            }
         }
-        if (n == 0)
-        {
-            if (existing) Backup();
-            using var tx = db.BeginTransaction();
-            using var migration = Sql(db, "CREATE TABLE entries(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE meta(header TEXT); PRAGMA user_version=2;", tx);
-            migration.ExecuteNonQuery(); tx.Commit();
-        }
+        catch { db.Dispose(); throw; }
     }
     public Library Load() => Read(db);
     static Library Read(SqliteConnection source)
@@ -87,21 +91,30 @@ public sealed class Store : IDisposable
     }
     public void Save(Library next, Library? previous = null)
     {
-        next.Check();
+        var ids=next.ValidateIndex();
+        Persist(next,previous,ids,previous?.Items.ToDictionary(i=>i.Id));
+    }
+    public void SaveChanges(Catalog next,Catalog previous) =>
+        Persist(next.Library,previous.Library,next.ById,previous.ById);
+    void Persist(Library next,Library? previous,Dictionary<Guid,Entry> ids, Dictionary<Guid,Entry>? old)
+    {
         using var tx = db.BeginTransaction();
-        using var clear = Sql(db, "DELETE FROM meta; INSERT INTO meta VALUES($h);" + (previous == null ? "DELETE FROM entries" : ""), tx);
-        clear.Parameters.AddWithValue("$h", (object?)next.Header ?? DBNull.Value); clear.ExecuteNonQuery();
+        if (previous==null || next.Header!=previous.Header)
+        {
+            using var clear = Sql(db, "DELETE FROM meta; INSERT INTO meta VALUES($h);" + (previous == null ? "DELETE FROM entries" : ""), tx);
+            clear.Parameters.AddWithValue("$h", (object?)next.Header ?? DBNull.Value); clear.ExecuteNonQuery();
+        }
         using var put = Sql(db, "INSERT INTO entries VALUES($id,$data) ON CONFLICT(id) DO UPDATE SET data=excluded.data", tx);
         var id = put.Parameters.Add("$id", SqliteType.Text); var body = put.Parameters.Add("$data", SqliteType.Text);
-        var old = previous?.Items.ToDictionary(i => i.Id) ?? [];
         foreach (var e in next.Items)
         {
-            if (old.Remove(e.Id, out var prior) && ReferenceEquals(e, prior)) continue;
+            if (old!=null && ReferenceEquals(old.GetValueOrDefault(e.Id),e)) continue;
             id.Value = e.Id.ToString(); body.Value = JsonSerializer.Serialize(e); put.ExecuteNonQuery();
         }
         using var del = Sql(db, "DELETE FROM entries WHERE id=$id", tx);
         var key = del.Parameters.Add("$id", SqliteType.Text);
-        foreach (var gone in old.Keys) { key.Value = gone.ToString(); del.ExecuteNonQuery(); }
+        if (old!=null) foreach (var gone in old.Keys)
+            if (!ids.ContainsKey(gone)) { key.Value=gone.ToString(); del.ExecuteNonQuery(); }
         tx.Commit();
     }
     public string[] History() => Directory.Exists(BackupDir) ? Directory.GetFiles(BackupDir, "ConText-*.db").OrderByDescending(File.GetLastWriteTimeUtc).ToArray() : [];
@@ -135,8 +148,14 @@ public static class Atomic
     public static void Write(string path, byte[] data)
     {
         var temp = path + "." + Guid.NewGuid() + ".tmp";
-        try { File.WriteAllBytes(temp, data); File.Move(temp, path, true); }
+        try
+        {
+            using (var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            { stream.Write(data); stream.Flush(true); }
+            File.Move(temp,path,true);
+        }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
-    public static void Json<T>(string path, T data) => Write(path, JsonSerializer.SerializeToUtf8Bytes(data, new JsonSerializerOptions { WriteIndented = true }));
+    static readonly JsonSerializerOptions Settings = new() { WriteIndented=true };
+    public static void Json<T>(string path, T data) => Write(path, JsonSerializer.SerializeToUtf8Bytes(data, Settings));
 }

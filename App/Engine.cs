@@ -21,7 +21,7 @@ internal sealed class Engine : IDisposable
     readonly Dictionary<int, Action> actions = [];
     Dispatcher pump = null!;
     DispatcherTimer defer = null!;
-    SectionPopup? menu;
+    volatile SectionPopup? menu;
     Target menuTarget, current;
     Hit? group;
     long userInput, menuStamp, revision, last, configuration, lastCharacter;
@@ -38,9 +38,10 @@ internal sealed class Engine : IDisposable
     bool busy;
     (Target target, Hit hit, long stamp, long start, bool tracked)? next;
     Task<bool>? passwordCheck;
-    Catalog catalog = new(new Library());
-    Catalog inputCatalog = new(new Library());
-    Matcher matcher = new(new Catalog(new Library()));
+    Catalog catalog = null!;
+    Catalog inputCatalog = null!;
+    Matcher matcher = new(null);
+    Matcher? prepared;
     Preferences prefs = new(), inputPrefs = new();
     public event Action<Entry>? Completed;
     public event Action<string>? Warning;
@@ -223,7 +224,8 @@ internal sealed class Engine : IDisposable
         suspended = true;
         Interlocked.Increment(ref revision);
         group = null; menu?.Hide();
-        var index = active && !Lab.PassThrough ? new Matcher(data) : null;
+        if (changed) prepared=null;
+        var index=active && !Lab.PassThrough ? prepared ??= new Matcher(data) : null;
         if (faulted == 0)
         {
             pump.BeginInvoke(DispatcherPriority.Send, () =>
@@ -232,7 +234,8 @@ internal sealed class Engine : IDisposable
                 {
                     if (disposed || faulted != 0 || version != Interlocked.Read(ref configuration)) return;
                     Invalidate();
-                    if (index != null) matcher = index;
+                    if (index != null) { index.Reset(); matcher=index; }
+                    else if (changed) matcher=new(null);
                     inputCatalog = data; inputPrefs = settings;
                     defer.Interval = TimeSpan.FromMilliseconds(settings.PrefixDelay);
                     retiring = false;
@@ -358,7 +361,8 @@ internal sealed class Engine : IDisposable
             {
                 int delta = Marshal.ReadInt32(l, 8) >> 16;
                 long stamp = Interlocked.Read(ref revision);
-                if (Post(() => { if (Fresh(stamp) && stamp == menuStamp) menu?.Wheel(delta); })) return 1;
+                Post(() => { if (Fresh(stamp) && stamp == menuStamp) menu?.Wheel(delta); });
+                return 1;
             }
             if (n == 0 && l != 0 && !suspended && w is 513 or 516 or 519 or 523)
             {
@@ -632,10 +636,10 @@ internal sealed class Engine : IDisposable
                 int offset=actual.Length-key.Length;
                 return actual.EndsWith(key,StringComparison.Ordinal) && (offset==0 || !Matcher.WordCharacter(actual[offset-1])) && target.Same;
             }
-            catch (Exception) { return false; }
+            catch (Exception ex) { TraceLog.Fault("range",ex); return false; }
         });
         try { return await rangeCheck.WaitAsync(TimeSpan.FromMilliseconds(400)); }
-        catch (TimeoutException) { return false; }
+        catch (TimeoutException) { TraceLog.Write("range","timeout"); return false; }
     }
     // Key-up wakes the dispatcher immediately. A timeout also covers a lost
     // key-up or a hotkey-only configuration without an installed hook.

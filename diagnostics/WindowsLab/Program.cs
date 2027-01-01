@@ -394,7 +394,7 @@ internal sealed class LabWindow : Form, IMessageFilter
         }
         var first = times[0];
         Array.Sort(times);
-        Log(FormattableString.Invariant($"visible {category} n={count} first_ms={first:F2} median_ms={times[count/2]:F2} p95_ms={times[(int)Math.Ceiling(count*.95)-1]:F2} max_ms={times[^1]:F2}"));
+        Log(FormattableString.Invariant($"visible {category} n={count} first_ms={first:F2} median_ms={times[count/2]:F2} p95_ms={times[(int)Math.Ceiling(count*.95)-1]:F2} p99_ms={times[(int)Math.Ceiling(count*.99)-1]:F2} max_ms={times[^1]:F2}"));
     }
     readonly bool clipboardTest = Environment.GetCommandLineArgs().Contains("--clipboard");
     async Task VerifyClipboard(CancellationToken token)

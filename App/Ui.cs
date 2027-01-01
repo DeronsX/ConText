@@ -27,13 +27,21 @@ static class Ui
                 b.Content = icon.Ref(Path.FillProperty, "Ink");
             }
         }
-        catch (Exception) { /* Standard text fallback remains available. */ }
+        catch (Exception ex) { TraceLog.Fault("glyph",ex); }
     }
     public static readonly string[] Names = "Bg Deep Panel Field Accent Bright Lilac Selected Editor Ink Muted Line Live OnAccent Gold".Split();
     static readonly string[] Dark = "000000 000000 101010 191919 9067F3 7142DE C7B2FF 242424 101010 FFFFFF B5B5B5 292929 6BCFA2 FFFFFF FFCE45".Split();
     static readonly string[] Light = "F5F3FA F1EFF8 FFFFFF EDE9F5 7952DD 6436CB 6741AC E8DDFB FAF9FD 242131 645E76 DCD5E8 1A9F73 FFFFFF B67B04".Split();
     public static ResourceDictionary R => Application.Current.Resources;
     public static Color ColorOf(string value) => (Color)ColorConverter.ConvertFromString(value);
+    public static bool TryColor(string value,out Color color)
+    {
+        color=default;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        try { color=ColorOf(value); return true; }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or OverflowException or NotSupportedException)
+        { return false; }
+    }
     public static Brush BrushOf(string key) => (Brush)R[key];
     internal static bool Painted { get; set; }
     public static void Theme(Look l)
@@ -51,7 +59,7 @@ static class Ui
         for (int i = 0; i < Names.Length; i++)
         {
             var c = ColorOf("#" + (light ? Light : Dark)[i]);
-            try { if (l.Colors.TryGetValue(Names[i], out var custom)) c = ColorOf(custom); } catch { }
+            if (l.Colors.TryGetValue(Names[i],out var custom) && TryColor(custom,out var parsed)) c=parsed;
             SetBrush(Names[i], new SolidColorBrush(c));
         }
         Color C(string key) => ((SolidColorBrush)R[key]).Color;
@@ -167,7 +175,7 @@ static class Ui
     public static string? PickColor(string hex)
     {
         using var d = new System.Windows.Forms.ColorDialog { FullOpen = true };
-        try { d.Color = System.Drawing.ColorTranslator.FromHtml(hex); } catch { }
+        if (TryColor(hex,out var color)) d.Color=System.Drawing.Color.FromArgb(color.R,color.G,color.B);
         return d.ShowDialog() == System.Windows.Forms.DialogResult.OK ? $"#{d.Color.R:X2}{d.Color.G:X2}{d.Color.B:X2}" : null;
     }
     public static void Menu(FrameworkElement anchor, params (string, Action)[] commands)

@@ -43,6 +43,23 @@ internal static class FeatureTests
             deep.Branch(root.Id).Count==2002 && deep.Subset([root.Id]).Items.Count==2002 &&
             new Library().Merge(deep,_=>Resolution.Cancel).Items.Count==2002,"2001 levels in reverse storage order");
 
+        Hit? Match(string text)
+        {
+            var matcher=new Matcher(c);
+            Hit? hit=null;
+            foreach(char symbol in text) hit=matcher.Feed(symbol);
+            return hit;
+        }
+        check(Match("поддон")==null && Match("под дон")?.Item==root && Match("Дон")==null,"instant Cyrillic boundary and exact case");
+        var wheel=new MenuScroll();
+        check(wheel.Offset(3,10,7,120,3)==0 && wheel.Offset(3,10,7,-240,3)==9,"wheel lines and direction");
+        check(wheel.Offset(0,0,7,-120,3)==0 && wheel.Offset(2,10,7,-120,0)==2,"no overflow and disabled wheel");
+        check(wheel.Offset(0,10,7,-120,-1)==7 && wheel.Offset(9,10,7,-240,3)==10,"page wheel and clamping");
+        check(wheel.Offset(1,10,7,-30,3)==1 && wheel.Offset(1,10,7,-60,3)==1 &&
+            wheel.Offset(1,10,7,-30,3)==4,"precision wheel accumulation");
+        wheel.Offset(0,10,7,-100,1); wheel.Reset();
+        check(wheel.Offset(0,10,7,-20,1)==0 && wheel.Offset(1,10,7,60,1)==1 &&
+            wheel.Offset(1,10,7,60,1)==0,"precision wheel restarts on folder or direction change");
         var gate=new MenuGate(); gate.Show();
         foreach (var (vk,expected) in new[] { (39,Command.Forward),(37,Command.Back),(13,Command.Commit) })
             check(gate.Handle(vk,true,true,true)==expected && gate.Handle(vk,true,true,true)==Command.Consume &&
@@ -83,6 +100,22 @@ internal static class FeatureTests
         check(renamed.DisplayText.Split("‹Имя›").Length==3 && !renamed.DisplayText.Contains("ct:"),"rename preserves repeats");
         check((renamed with {Name=""}).Title.StartsWith("‹Имя›",StringComparison.Ordinal) &&
             new Entry{Text=new string('x',179)+"👋"}.Preview.Length==179, "field title and complete Unicode preview");
+        var simple=new Entry {Parent=sub.Id,Text="Ввод "+user.Token+" "+user.Token,Fields=[user]};
+        var plainCatalog=new Catalog(lib.Put(simple));
+        var basic=new FieldSession(plainCatalog,simple,()=>throw new Exception());
+        check(basic.Manual.Count()==1 && basic.Complete(new Dictionary<Guid,string>{{user.Id,"{{cursor}} 🧩"}})==
+            new Rendered("Ввод {{cursor}} 🧩 {{cursor}} 🧩",0),"fast fields are literal, unique and Unicode");
+        check(plainCatalog.Search("КЛИЕНТ").Single().Id==simple.Id &&
+            plainCatalog.Search("обращения").Count()==3,"indexed path and rendered field search");
+        using (var testStore=new Store(Path.Combine(temp,"delta.db"),temp))
+        {
+            testStore.Save(plainCatalog.Library);
+            var revised=new Catalog(plainCatalog.Library.Put(simple with {Name="Исправлено"}).Delete([other.Id]));
+            testStore.SaveChanges(revised,plainCatalog);
+            var checkData=testStore.Load();
+            check(checkData.Get(simple.Id)?.Name=="Исправлено" && checkData.Get(other.Id)==null &&
+                checkData.Get(leaf.Id)?.Text==leaf.Text,"catalog persistence edits and deletes only changed rows");
+        }
         var outer=new Entry{ Text="{{include:"+renamed.Id+"}}" };
         var stored=lib.Put(renamed,outer);
         check(new FieldSession(new Catalog(stored),outer,()=>"Лично",stamp).Complete(values)==session.Complete(values),"included dynamic template");

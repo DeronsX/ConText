@@ -34,7 +34,16 @@ public static class Exchange
         if (new FileInfo(path).Length > AText.Limit) throw new InvalidDataException("Максимальный размер 64 МиБ.");
         var ext = Ext(path);
         if (ext == ".atext") return AText.Import(File.ReadAllBytes(path));
-        if (ext is ".json" or ".context") return JsonSerializer.Deserialize<Library>(File.ReadAllText(path))!.PrepareImport();
+        if (ext is ".json" or ".context")
+        {
+            var bytes=File.ReadAllBytes(path);
+            ReadOnlySpan<byte> data=bytes;
+            if (data.StartsWith(Encoding.UTF8.Preamble)) data=data[3..];
+            if (data.StartsWith(Encoding.Unicode.Preamble) || data.StartsWith(Encoding.BigEndianUnicode.Preamble) ||
+                data.StartsWith((ReadOnlySpan<byte>)[0,0,254,255]))
+                return JsonSerializer.Deserialize<Library>(File.ReadAllText(path))!.PrepareImport();
+            return JsonSerializer.Deserialize<Library>(data)!.PrepareImport();
+        }
         if (ext == ".xml")
         {
             using var reader = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = AText.Limit });

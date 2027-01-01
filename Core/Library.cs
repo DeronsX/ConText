@@ -131,6 +131,12 @@ public sealed record Library
         // Flat files refer to parents by ID. Preserve the first folder as the target.
         var used = new HashSet<Guid>();
         int repaired = 0;
+        if (Items.All(i=>used.Add(i.Id)))
+        {
+            for(int i=0;i<Items.Count;i++) Items[i]=ArchiveFields.Adapt(Items[i]);
+            return Check();
+        }
+        used.Clear();
         var result = Items.ToArray();
         foreach (int i in Enumerable.Range(0,result.Length).OrderByDescending(i=>result[i].Folder))
         {
@@ -147,6 +153,11 @@ public sealed record Library
         return (this with { Items = result.ToList(), ReassignedIds = repaired }).Check();
     }
     public Library Check()
+    {
+        ValidateIndex();
+        return this;
+    }
+    internal Dictionary<Guid,Entry> ValidateIndex()
     {
         if (Version != 1 || Items is null || Items.Count > 100000) throw new InvalidDataException("Недопустимая версия или размер библиотеки.");
         var ids = Items.ToDictionary(i => i.Id);
@@ -171,7 +182,7 @@ public sealed record Library
             }
             validated.UnionWith(checking);
         }
-        return this;
+        return ids;
     }
     public Library Move(Guid id, Guid? parent, Guid? sibling = null, bool after = false)
     {
@@ -265,8 +276,8 @@ public sealed class Catalog
     public Entry[] Menu(Guid folder) => menus.GetValueOrDefault(folder, []);
     public Catalog(Library lib)
     {
-        Library = lib.Check();
-        ById = lib.Items.ToDictionary(i => i.Id);
+        ById = lib.ValidateIndex();
+        Library = lib;
         positions = new(lib.Items.Count);
         for (int i = 0; i < lib.Items.Count; i++) positions.Add(lib.Items[i].Id, i);
         children = lib.Items.GroupBy(i => i.Parent ?? Guid.Empty)
@@ -295,16 +306,34 @@ public sealed class Catalog
             id = item.Parent;
         }
     }
+    readonly Dictionary<Guid,string> paths = new();
+    readonly Dictionary<Guid,string> displays = new();
     public string PathOf(Guid? id)
     {
         if (!id.HasValue) return "Без раздела";
+        if (paths.TryGetValue(id.Value,out var cached)) return cached;
         var parts = Ancestors(id).Take(13).Select(g => ById[g].Title).ToArray();
-        return (parts.Length > 12 ? "… / " : "") + string.Join(" / ", parts.Take(12).Reverse());
+        return paths[id.Value] = (parts.Length > 12 ? "… / " : "") + string.Join(" / ", parts.Take(12).Reverse());
     }
     public bool Active(Entry e) => !disabled.Contains(e.Id);
-    public IEnumerable<Entry> Search(string query) => Library.Items.Where(i => !i.Folder && (query.Length == 0 ||
-        i.Title.Contains(query, StringComparison.OrdinalIgnoreCase) || i.Keys.Any(k => k.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
-        i.DisplayText.Contains(query, StringComparison.OrdinalIgnoreCase) || PathOf(i.Parent).Contains(query, StringComparison.OrdinalIgnoreCase)));
+    public IEnumerable<Entry> Search(string query)
+    {
+        const StringComparison comparison=StringComparison.OrdinalIgnoreCase;
+        foreach (var item in Library.Items)
+        {
+            if (item.Folder) continue;
+            if (query.Length==0 || item.Name.Contains(query,comparison) || PathOf(item.Parent).Contains(query,comparison))
+            { yield return item; continue; }
+            bool key=false;
+            foreach (var alias in item.Keys)
+                if (alias.Contains(query,comparison)) { key=true; break; }
+            if (key) { yield return item; continue; }
+            var body=item.Text;
+            if (item.Fields.Length>0 && !displays.TryGetValue(item.Id,out body))
+                displays[item.Id]=body=item.DisplayText;
+            if (body.Contains(query,comparison)) yield return item;
+        }
+    }
     public IEnumerable<Entry> Conflicts(Entry e) => Library.Items.Where(i => i.Id != e.Id && Active(i) &&
         (e.Hotkey != "" && i.Hotkey.Equals(e.Hotkey, StringComparison.OrdinalIgnoreCase) ||
          e.Keys.Any(k => i.Keys.Any(j => k.StartsWith(j, StringComparison.Ordinal) || j.StartsWith(k, StringComparison.Ordinal)))));

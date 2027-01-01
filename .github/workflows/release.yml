@@ -63,6 +63,9 @@ jobs:
         run: python Packaging/build.py
       - name: Check recovery, data isolation and WPF restart on Windows
         run: dotnet run --project Tests --no-build -c Release -- --update-smoke "out/ConText-v$env:VERSION-Portable-win-x64.zip" "$env:VERSION"
+      - name: Exercise installer, upgrade and removal on the disposable runner
+        shell: powershell
+        run: .\Packaging\check-setup.ps1
       - name: Verify archive and metadata
         run: python Packaging/release.py --check --from-build out
       - name: Publish verified GitHub release

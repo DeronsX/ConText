@@ -38,7 +38,10 @@ static class RichBody
                             Color c;
                             if (v.StartsWith("rgb("))
                             {
-                                var rgb = v[4..^1].Split(',').Select(byte.Parse).ToArray(); c = Color.FromRgb(rgb[0], rgb[1], rgb[2]);
+                                var rgb = v[4..^1].Split(',');
+                                if (rgb.Length!=3 || !byte.TryParse(rgb[0],out var red) || !byte.TryParse(rgb[1],out var green) ||
+                                    !byte.TryParse(rgb[2],out var blue)) continue;
+                                c = Color.FromRgb(red, green, blue);
                             }
                             else c = ColorOf(v);
                             if (k == "color") el.Foreground = new SolidColorBrush(c); else el.Background = new SolidColorBrush(c); break;
@@ -50,9 +53,10 @@ static class RichBody
                             p.Margin = k == "margin-left" ? new(width, 0, p.Margin.Right, 0) : new(p.Margin.Left, 0, width, 0); break;
                     }
                 }
-                catch (FormatException) { }
-                catch (ArgumentException) { }
-                catch (OverflowException) { }
+                catch (Exception ex) when (ex is FormatException or ArgumentException or OverflowException)
+                {
+                    TraceLog.Fault("style",ex);
+                }
         }
         void InlineNode(InlineCollection items, HtmlNode node)
         {

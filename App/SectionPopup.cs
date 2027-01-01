@@ -9,16 +9,23 @@ internal sealed class SectionPopup
     [DllImport("user32.dll")] static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
     readonly ListBox list = new() { DisplayMemberPath = nameof(Entry.MenuTitle), Focusable = false };
     readonly HwndSource host;
-    System.Drawing.Rectangle bounds;
-    System.Drawing.Point pointer;
+    readonly MenuScroll scroll = new();
+    ScrollViewer? viewer;
+    double? queuedOffset;
+    void ResetScroll()
+    {
+        queuedOffset=null;
+        scroll.Reset();
+    }
+    public bool ContainsPoint(System.Drawing.Point point) => Volatile.Read(ref visibleBounds)?.Area.Contains(point)==true;
+    sealed record Visible(System.Drawing.Rectangle Area);
+    Visible? visibleBounds;
     readonly Stack<(Entry[] Items, int Index)> history = new();
     Func<Guid, Entry[]>? children;
     Native.Target target;
     MenuPosition position;
     System.Drawing.Point anchorPoint;
-    int remainder;
     public Action<Entry?> Finish = null!;
-    public bool ContainsPoint(System.Drawing.Point pt) => bounds.Contains(pt);
     public SectionPopup()
     {
         var parameters = new HwndSourceParameters("ConText.Menu", 350, 37)
@@ -39,18 +46,14 @@ internal sealed class SectionPopup
         style.Setters.Add(new Setter(FrameworkElement.HeightProperty, 27d));
         style.Setters.Add(new Setter(UIElement.FocusableProperty, false));
         list.ItemContainerStyle = style;
-        list.PreviewMouseMove += (_, a) =>
-        {
-            // A popup appearing under a stationary pointer can generate
-            // MouseMove. Keep the initial or keyboard choice until real motion.
-            var now = System.Windows.Forms.Cursor.Position;
-            if (now == pointer) return;
-            pointer = now;
-            if (ItemsControl.ContainerFromElement(list, a.OriginalSource as DependencyObject) is ListBoxItem row)
-                list.SelectedItem = row.Content;
-        };
+        list.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty,ScrollBarVisibility.Auto);
+        // ScrollViewer processes absolute offsets on layout. Combine wheel
+        // messages that arrive in the same frame before that layout runs.
+        list.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((_,_)=>queuedOffset=null));
+        list.PreviewMouseWheel+=(_,a)=>{ a.Handled=true; Wheel(a.Delta); };
         list.PreviewMouseLeftButtonDown += (_, a) =>
         {
+            ResetScroll();
             if (ItemsControl.ContainerFromElement(list, a.OriginalSource as DependencyObject) is ListBoxItem row)
             {
                 a.Handled = true; list.SelectedItem = row.Content; Commit();
@@ -92,19 +95,18 @@ internal sealed class SectionPopup
     }
     public void Wheel(int delta)
     {
-        remainder += delta;
-        while (Math.Abs(remainder) >= 120)
-        {
-            int dir = Math.Sign(remainder);
-            remainder -= dir * 120;
-            if (list.SelectedIndex - dir >= 0 && list.SelectedIndex - dir < list.Items.Count) Move(-dir);
-        }
+        if (visibleBounds==null) return;
+        viewer ??= Child<ScrollViewer>(list);
+        if (viewer==null || viewer.ScrollableHeight<=0) return;
+        double current=queuedOffset ?? viewer.VerticalOffset;
+        var offset=scroll.Offset(current,viewer.ScrollableHeight,
+            viewer.ViewportHeight,delta,SystemParameters.WheelScrollLines);
+        if (offset!=current) { queuedOffset=offset; viewer.ScrollToVerticalOffset(offset); }
     }
     void ShowLevel(Entry[] items, int index)
     {
-        remainder = 0;
+        ResetScroll();
         list.FontSize = Math.Clamp((double)Application.Current.FindResource("Size") - 2, 12, 14);
-        pointer = System.Windows.Forms.Cursor.Position;
         list.ItemsSource = items; list.SelectedIndex = index; list.ScrollIntoView(items[index]);
         var area = (position==MenuPosition.Center ? System.Windows.Forms.Screen.FromHandle(target.Hwnd)
             : System.Windows.Forms.Screen.FromPoint(anchorPoint)).WorkingArea;
@@ -112,19 +114,21 @@ internal sealed class SectionPopup
         int row = (int)Math.Ceiling(27 * scale) + 2 * (int)Math.Round(scale);
         int h = Math.Min(area.Height, Math.Min(7, items.Length) * row + (int)Math.Ceiling(7 * scale));
         int width = Math.Min(area.Width, (int)Math.Round(350 * scale));
-        bounds = MenuLayout.Place(position,area,anchorPoint,width,h,scale);
+        var bounds = MenuLayout.Place(position,area,anchorPoint,width,h,scale);
+        Volatile.Write(ref visibleBounds,new Visible(bounds));
         int x=bounds.X, y=bounds.Y;
         if (!SetWindowPos(host.Handle, -1, x, y, width, h, 0x50)) Finish(null); // SHOWWINDOW | NOACTIVATE
     }
     public void Hide()
     {
-        bounds = default; history.Clear(); children = null; list.ItemsSource = null;
+        Volatile.Write(ref visibleBounds,null); ResetScroll(); history.Clear(); children = null; list.ItemsSource = null;
         SetWindowPos(host.Handle, 0, 0, 0, 0, 0, 0x97); // HIDEWINDOW | NOACTIVATE | NOZORDER | NOMOVE | NOSIZE
     }
     public void Close() => host.Dispose();
     public void Move(int delta)
     {
         if (list.Items.Count == 0) return;
+        ResetScroll();
         list.SelectedIndex = (list.SelectedIndex + delta + list.Items.Count) % list.Items.Count;
         list.ScrollIntoView(list.SelectedItem);
     }

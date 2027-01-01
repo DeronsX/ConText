@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -27,7 +28,7 @@ public partial class MainWindow
     Guid? editing;
     bool dirty, updating;
     Func<bool>? saveAction;
-    readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(55) };
     RowView RowOf(Entry e) => new(e, catalog.PathOf(e.Parent), catalog.Active(e));
     string CurrentView => p.Classic ? "tree" : p.View;
     Entry[] Selection() => Rows.SelectedItems.Cast<RowView>().Select(i => i.Item).Where(e=>!e.Folder).ToArray();
@@ -138,7 +139,14 @@ public partial class MainWindow
         Welcome.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         WelcomeTitle.Text = text.Length > 0 ? "Ничего не найдено" : "Здесь пока нет шаблонов";
         WelcomeText.Text = text.Length > 0 ? "Измените запрос или включите поиск\nпо всей библиотеке." : "Импортируйте готовую библиотеку\nили создайте первый шаблон.";
-        updating = true; Rows.ItemsSource = rows; updating = false;
+        updating = true;
+        if (Rows.ItemsSource is ObservableCollection<RowView> current && current.Count==rows.Count &&
+            current.Select((r,i)=>r.Item.Id==rows[i].Item.Id).All(same=>same))
+        {
+            for(int i=0;i<rows.Count;i++) if (current[i]!=rows[i]) current[i]=rows[i];
+        }
+        else Rows.ItemsSource=new ObservableCollection<RowView>(rows);
+        updating = false;
         var id = focus ?? (restore ? p.Last.GetValueOrDefault(CurrentView) : editing);
         Choose(id);
         if (restore)
@@ -167,13 +175,33 @@ public partial class MainWindow
             var updated = new Catalog(next);
             FlushUsage();
             if (backup) db.Backup();
-            db.Save(next, Lib); catalog = updated; dirty = false;
+            db.SaveChanges(updated, catalog);
+            var prior=catalog;
+            catalog = updated; dirty = false;
             folderIndex=null; folderOptions=null;
             p.Expanded.RemoveWhere(id=>!catalog.ById.ContainsKey(id));
-            Configure(); Refresh(true, focus);
+            Configure();
+            if (!RefreshSingle(prior,focus)) Refresh(true,focus);
             return true;
         }
         catch (Exception ex) { NoticeDialog(this, ex.Message, "ConText"); return false; }
+    }
+    bool RefreshSingle(Catalog prior,Guid? focus)
+    {
+        int index=Rows.SelectedIndex;
+        if (focus is not Guid id || Search.Text.Length!=0 || (!TreeMode && p.Sort!=sorts[0]) ||
+            Rows.ItemsSource is not ObservableCollection<RowView> visible ||
+            index<0 || visible[index].Item.Id!=id ||
+            prior.ById.Count!=catalog.ById.Count || !catalog.ById.TryGetValue(id,out var item) || item.Folder) return false;
+        var old=visible[index];
+        if (item.Parent!=old.Item.Parent || item.Order!=old.Item.Order || item.Enabled!=old.Item.Enabled ||
+            item.Favorite!=old.Item.Favorite || prior.Library.Items.Any(e=>e.Id!=id &&
+                !ReferenceEquals(e,catalog.ById.GetValueOrDefault(e.Id)))) return false;
+        updating=true;
+        try { visible[index]=old with { Item=item }; Rows.SelectedIndex=index; }
+        finally { updating=false; }
+        OpenEdit(item);
+        return true;
     }
     void Actions(FrameworkElement anchor)
     {
@@ -245,7 +273,7 @@ public partial class MainWindow
                 DockPanel.SetDock(badge, Dock.Right); inner.Children.Add(badge);
             }
             FrameworkElement glyph = e != null && !string.IsNullOrEmpty(e.Icon) ? Label(e.Icon) : IconText(icon, "", icon == "star" ? "Gold" : "Ink");
-            if (e != null && !string.IsNullOrEmpty(e.Color)) try { glyph = new TextBlock { Text = e.Icon == "" ? "●" : e.Icon, Foreground = new SolidColorBrush(ColorOf(e.Color)) }; } catch { }
+            if (e != null && !string.IsNullOrEmpty(e.Color)) try { glyph = new TextBlock { Text = e.Icon == "" ? "●" : e.Icon, Foreground = new SolidColorBrush(ColorOf(e.Color)) }; } catch (Exception ex) { TraceLog.Fault("folder-color",ex); }
             inner.Children.Add(glyph.Gap(Math.Min(72, depth * 14), 0, 12));
             inner.Children.Add(new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             row.Content = inner; row.ToolTip = name;

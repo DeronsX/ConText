@@ -119,7 +119,7 @@ public static class UpdateFiles
             }
             if (!launchAndConfirm()) throw new IOException("Startup failed");
             // Once the new process is healthy no cleanup failure can undo it.
-            try { File.WriteAllText(Path.Combine(session,"complete"),"ok"); } catch (Exception) { }
+            try { File.WriteAllText(Path.Combine(session,"complete"),"ok"); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Update marker {0}",ex.HResult); }
         }
         catch (TimeoutException) { throw; } // Never roll back under a still-running copy.
         catch

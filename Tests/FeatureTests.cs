@@ -80,7 +80,9 @@ internal static class FeatureTests
         Reject(()=>lib.Put(item with { Fields=specs.Skip(1).ToArray() }).Check(),"missing field settings");
         Reject(()=>lib.Put(item with { Fields=[user with {Kind=(FieldKind)203}] }).Check(),"unknown type warning");
         var renamed=item with { Fields=[user with {Name="Имя"},..specs[1..]] };
-        check(renamed.DisplayText.Split("⟨Имя⟩").Length==3 && !renamed.DisplayText.Contains("ct:"),"rename preserves repeats");
+        check(renamed.DisplayText.Split("‹Имя›").Length==3 && !renamed.DisplayText.Contains("ct:"),"rename preserves repeats");
+        check((renamed with {Name=""}).Title.StartsWith("‹Имя›",StringComparison.Ordinal) &&
+            new Entry{Text=new string('x',179)+"👋"}.Preview.Length==179, "field title and complete Unicode preview");
         var outer=new Entry{ Text="{{include:"+renamed.Id+"}}" };
         var stored=lib.Put(renamed,outer);
         check(new FieldSession(new Catalog(stored),outer,()=>"Лично",stamp).Complete(values)==session.Complete(values),"included dynamic template");

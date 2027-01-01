@@ -21,8 +21,11 @@ public sealed record FieldSpec
         Kind is FieldKind.Date or FieldKind.Today ? "dd.MM.yyyy" : "HH:mm";
     public static readonly Regex Tokens = new(@"\{\{ct:([a-fA-F0-9]{32})\}\}", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     public static Guid Key(Match m) => Guid.ParseExact(m.Groups[1].Value, "N");
-    public static string Display(Entry item) => Tokens.Replace(item.Text, m =>
-        "⟨" + (item.Fields.FirstOrDefault(f => f.Id == Key(m))?.Name ?? "Поле") + "⟩");
+    public static string Display(Entry item)
+    {
+        var labels=item.Fields.ToDictionary(f=>f.Id,f=>"‹"+f.Name+"›");
+        return Tokens.Replace(item.Text,m=>labels.GetValueOrDefault(Key(m),"‹Поле›"));
+    }
 
     public void Check()
     {

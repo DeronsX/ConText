@@ -58,7 +58,16 @@ public sealed record Entry
     [JsonIgnore] public string Badge => Keys.FirstOrDefault() ?? Hotkey;
     [JsonIgnore] public string DisplayText => Fields.Length == 0 ? Text : FieldSpec.Display(this);
     [JsonIgnore] public string MenuTitle => Folder ? "›  " + Title : Title;
-    [JsonIgnore] public string Preview => Regex.Replace(DisplayText[..Math.Min(DisplayText.Length, 180)], @"\s+", " ").Trim();
+    [JsonIgnore] public string Preview
+    {
+        get
+        {
+            var text=DisplayText;
+            int length=Math.Min(text.Length,180);
+            if (length>0 && char.IsHighSurrogate(text[length-1])) length--;
+            return Regex.Replace(text[..length], @"\s+", " ").Trim();
+        }
+    }
     public Entry Duplicate(int order) => this with { Id = Guid.NewGuid(), Order = order, Hotkey = "", Created = DateTime.UtcNow, Modified = DateTime.UtcNow, LastUse = null, Uses = 0 };
 }
 

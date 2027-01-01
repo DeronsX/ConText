@@ -34,6 +34,7 @@ public partial class MainWindow
             FileDialog d = write ? new SaveFileDialog() : new OpenFileDialog(); d.Filter = filter; if (dir != null) d.InitialDirectory = dir;
             return d.ShowDialog(w) == true ? d.FileName : null;
         }
+        string selectedTheme = "";
         void UpdateLook() { ShowBrand(); Theme(cfg.Look); }
         void Draw()
         {
@@ -62,6 +63,7 @@ public partial class MainWindow
                     Num("Громкость, %", cfg.Volume, 0, 100, v => cfg.Volume = (int)v),
                     Btn("Прослушать", () => Safe(() => { sound.Load(cfg); sound.Play(); }), "Primary")); break;
                 case 4:
+                    string[] positions = ["Отображать у текстового курсора", "Отображать по центру экрана", "Отображать у указателя мыши"];
                     var l = cfg.Look; string[] modes = ["Тёмная", "Светлая", "Системная"];
                     var themes = Combo(modes, l.Mode, v => {
                         Painted=false; l.Mode=v;
@@ -70,10 +72,37 @@ public partial class MainWindow
                     });
                     if (Painted) themes.SelectedIndex=-1;
                     Add(Field("Вид интерфейса", Combo(["Стандартный", "Классический"], cfg.Classic ? "Классический" : "Стандартный", v => cfg.Classic = v == "Классический")),
+                    Field("Меню сокращения раздела", Combo(positions,positions[(int)cfg.MenuPosition],
+                        v => cfg.MenuPosition=(MenuPosition)Array.IndexOf(positions,v))),
                     Pair(Field("Тема", themes),
                     Field("Шрифт", Combo(new[] { "Inter", "Manrope" }.Concat(Fonts.SystemFontFamilies.Select(f => f.Source).Order()).Distinct(), l.Font, s => { l.Font = s; UpdateLook(); }))),
                     Pair(Num("Размер", l.Size, 11, 19, v => { l.Size = v; UpdateLook(); }), Num("Насыщенность", l.Weight, 300, 800, v => { l.Weight = (int)v; UpdateLook(); }, 100)),
                     Pair(Num("Скругление", l.Radius, 0, 20, v => { l.Radius = v; UpdateLook(); }), Num("Плотность", l.Density, .6, 1.5, v => { l.Density = v; UpdateLook(); }, .1)));
+                    var savedThemes = Combo(cfg.Themes.Keys.Order(),selectedTheme);
+                    if (!cfg.Themes.ContainsKey(selectedTheme)) savedThemes.SelectedIndex = -1;
+                    var applyTheme = Btn("Применить", () =>
+                    {
+                        if (savedThemes.SelectedItem is not string key) return;
+                        selectedTheme=key;
+                        Painted=false; cfg.Look=cfg.Themes[key].Snapshot(); UpdateLook(); Draw();
+                    });
+                    var deleteTheme = Btn("Удалить", () =>
+                    {
+                        if (savedThemes.SelectedItem is not string key ||
+                            Decide(w,"Удалить тему?",key,"Удалить","Отмена") != 0) return;
+                        cfg.Themes.Remove(key); selectedTheme=""; Draw();
+                    });
+                    void Selection() => applyTheme.IsEnabled=deleteTheme.IsEnabled=savedThemes.SelectedIndex>=0;
+                    savedThemes.SelectionChanged+=(_,_)=>Selection();
+                    Selection();
+                    Add(Field("Мои темы",savedThemes), Wrap(Btn("Сохранить как…", () =>
+                    {
+                        var key=Ask(w,"Название темы",savedThemes.SelectedItem as string ?? "")?.Trim();
+                        if (string.IsNullOrEmpty(key)) return;
+                        if (key.Length>80) { NoticeDialog(w,"Название должно содержать до 80 символов.","Мои темы"); return; }
+                        if (cfg.Themes.ContainsKey(key) && Decide(w,"Заменить тему?",key,"Заменить","Отмена")!=0) return;
+                        cfg.Themes[key]=cfg.Look.Snapshot(); selectedTheme=key; Draw();
+                    }),applyTheme.Gap(8),deleteTheme.Gap(8)).Gap(bottom:14));
                     string[] captions = ["Основной фон", "Глубокий фон", "Панели", "Элементы", "Акцент", "Яркий акцент", "Дополнительный", "Выделение", "Редактор", "Текст", "Подписи", "Границы", "Активность", "Текст кнопки", "Избранное"];
                     for (int i = 0; i < Names.Length; i++)
                     {
@@ -90,7 +119,7 @@ public partial class MainWindow
                             if (look.Colors == null || look.Font == null) throw new InvalidDataException();
                             Painted=false; cfg.Look = look; UpdateLook(); Draw();
                         }
-                    })), Btn("Сохранить тему", () => Safe(() => { if (ChooseFile("Тема JSON|*.json", true, Paths.FileIn("themes")) is string f) Atomic.Json(f, l); })).Gap(8),
+                    })), Btn("Экспорт темы", () => Safe(() => { if (ChooseFile("Тема JSON|*.json", true, Paths.FileIn("themes")) is string f) Atomic.Json(f, l); })).Gap(8),
                     Btn("Сброс", () => { Painted=false; cfg.Look = new(); UpdateLook(); Draw(); }).Gap(8))); break;
                 case 5:
                     Add(Field("Имена процессов или пути к EXE, по одному в строке", Input(cfg.Exclusions, v => cfg.Exclusions = v, true)),

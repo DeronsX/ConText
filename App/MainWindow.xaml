@@ -40,9 +40,6 @@
    <Grid.ColumnDefinitions><ColumnDefinition Width="29*"/><ColumnDefinition Width="35*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Button x:Name="NewFolder" Margin="0,0,12,0" Visibility="Collapsed"/>
    <DockPanel x:Name="StandardNav" Margin="0,0,12,0">
-    <Button Name="FolderTree" Width="35" ToolTip="Дерево папок" Padding="4" Margin="0,0,6,0">
-     <Path DockPanel.Dock="Left" Stroke="{DynamicResource Ink}" StrokeThickness="1.5" Data="M2,4 L8,4 10,6 19,6 Q21,6 21,8 L21,17 Q21,19 19,19 H4 Q2,19 2,17 Z M2,10 H21"  VerticalAlignment="Center"/>
-    </Button>
    <Button x:Name="Sections" Padding="9,4" HorizontalContentAlignment="Stretch">
     <DockPanel><Path DockPanel.Dock="Right" Stroke="{DynamicResource Ink}" Data="M0,0 L5,5 10,0" StrokeThickness="1.6" VerticalAlignment="Center"/>
      <TextBlock x:Name="SectionName" FontWeight="{DynamicResource Weight}" Text="Все разделы" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>

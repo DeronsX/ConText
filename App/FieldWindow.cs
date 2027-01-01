@@ -13,10 +13,10 @@ internal static class FieldWindow
         if (values.Count==0) return session.Complete(values);
         beforePrompt?.Invoke();
         var w=Dialog(owner,"Заполнить шаблон",Math.Clamp(410+Math.Sqrt(item.Text.Length)*13,470,740));
-        w.ShowInTaskbar=owner==null;
+        w.ShowInTaskbar=false;
         w.Topmost=owner==null;
         var body=new TextBlock { TextWrapping=TextWrapping.Wrap, FontSize=16, FontWeight=FontWeights.Normal,
-            FontFamily=TemplateFace, Padding=new(3,5,9,7) };
+            FontFamily=ListFace, Padding=new(3,5,9,7) };
         var inputs=new List<(FieldSpec Field, Control Control)>();
         var caption=Label("","Muted",13);
         var error=Label("","Gold",13);
@@ -37,7 +37,15 @@ internal static class FieldWindow
                 foreach (var run in seen[f.Id]) run.Text=value.Length==0?"‹"+f.Name+"›":value;
             }
             Control control;
-            if (f.Kind==FieldKind.Choice)
+            if (f.Kind==FieldKind.Choice && f.Multiple)
+            {
+                var list=new ListBox { SelectionMode=SelectionMode.Multiple, ItemsSource=f.Choices, MaxHeight=136 };
+                foreach (var value in f.Default.Split(f.Separator,StringSplitOptions.RemoveEmptyEntries))
+                    if (f.Choices.Contains(value)) list.SelectedItems.Add(value);
+                list.SelectionChanged+=(_,_)=>Set(string.Join(f.Separator,list.SelectedItems.Cast<string>()));
+                control=list;
+            }
+            else if (f.Kind==FieldKind.Choice)
             {
                 var combo=Combo(f.Choices.Prepend(""),f.Default,Set);
                 control=combo;
@@ -51,7 +59,23 @@ internal static class FieldWindow
                     text.VerticalContentAlignment=VerticalAlignment.Top;
                     text.VerticalScrollBarVisibility=ScrollBarVisibility.Auto; text.Height=85;
                 }
-                text.TextChanged+=(_,_)=>Set(text.Text); control=text;
+                else
+                {
+                    text.AcceptsReturn=false; text.TextWrapping=TextWrapping.NoWrap;
+                    text.MinLines=text.MaxLines=1;
+                    text.VerticalScrollBarVisibility=ScrollBarVisibility.Disabled;
+                    text.Height=35;
+                }
+                text.TextChanged+=(_,_)=>
+                {
+                    if (!text.AcceptsReturn && text.Text.IndexOfAny(['\r','\n'])>=0)
+                    {
+                        text.Text=text.Text.ReplaceLineEndings(" ");
+                        text.CaretIndex=text.Text.Length;
+                    }
+                    Set(text.Text);
+                };
+                control=text;
             }
             string hint=f.Name+(f.Required?" *":"")+(f.Hint.Length==0?"":"  ·  "+f.Hint);
             if (f.Kind is FieldKind.Date or FieldKind.Time) hint+="  ·  "+f.Pattern;
@@ -60,9 +84,19 @@ internal static class FieldWindow
             control.Width=f.Kind==FieldKind.Multiline?330:Math.Clamp(55+f.Name.Length*9,155,250);
             control.FontSize=15; control.Padding=new(8,4,8,4);
             var border=new Border { BorderThickness=new(1),CornerRadius=new(8),Margin=new(3,4,3,4) };
-            var group=new StackPanel();
-            group.Children.Add(Label(f.Name+(f.Required?" *":""),"Lilac",12).Gap(5,1,2,2));
+            var group=new Grid();
             group.Children.Add(control); border.Child=group;
+            if (control is TextBox input)
+            {
+                var label=Label(f.Name+(f.Required?" *":""),"Muted",13).Gap(10,0,10);
+                label.IsHitTestVisible=false; label.VerticalAlignment=VerticalAlignment.Center;
+                label.TextWrapping=TextWrapping.NoWrap; label.TextTrimming=TextTrimming.CharacterEllipsis;
+                void Placeholder() => label.Visibility=input.Text.Length==0 && !input.IsKeyboardFocusWithin
+                    ? Visibility.Visible : Visibility.Collapsed;
+                input.TextChanged+=(_,_)=>Placeholder();
+                input.IsKeyboardFocusWithinChanged+=(_,_)=>Placeholder();
+                group.Children.Add(label); Placeholder();
+            }
             void Focus(bool active)
             {
                 border.SetResourceReference(Border.BorderBrushProperty,active?"Accent":"Line");
@@ -120,6 +154,14 @@ internal static class FieldWindow
         };
         if (origin is { } target)
         {
+            // Return activation while the prompt is still foreground. Never pull
+            // focus away from a different app the user switched to in the meantime.
+            w.Closing+=(_,_)=>
+            {
+                if (Native.GetForegroundWindow()==new WindowInteropHelper(w).Handle &&
+                    Native.GetWindowThreadProcessId(target.Hwnd,out var pid)==target.Thread && pid==target.Pid)
+                    Native.SetForegroundWindow(target.Hwnd);
+            };
             var area=System.Windows.Forms.Screen.FromHandle(target.Hwnd).WorkingArea;
             w.WindowStartupLocation=WindowStartupLocation.Manual;
             w.SourceInitialized+=(_,_) =>

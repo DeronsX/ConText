@@ -9,10 +9,11 @@ public record RowView(Entry Item, string Folder, bool Enabled, int Depth=0, bool
     public Thickness Indent => new(Math.Min(130, Depth * 15),0,0,0);
     public double Angle => Open?90:0;
     public Visibility Branch => Item.Folder ? Visibility.Visible : Visibility.Hidden;
-    public string Title => Item.Title;
+    bool Caption => !Item.Folder && Item.Name.Length != 0 && Item.Badge.Length == 0 && Item.Text.Length != 0;
+    public string Title => Caption ? Item.Preview : Item.Title;
     // Only the visible rows in quick search need the combined description.
-    public string Detail => Folder + "   " + string.Join(" · ", Item.Keys) + " " + Item.Hotkey;
-    public string Badge => Item.Badge;
+    public string Detail => Folder + "   " + (Caption ? Item.Name : "") + string.Join(" · ", Item.Keys) + " " + Item.Hotkey;
+    public string Badge => Caption ? Item.Name : Item.Badge;
     public string Preview => Item.Preview;
     public double Alpha => Enabled ? 1 : .46;
     public string Star => Item.Favorite ? "★  " : "";
@@ -87,7 +88,7 @@ public partial class MainWindow
             if (a.Data.GetData(typeof(Entry)) is not Entry s) return;
             if (ItemsControl.ContainerFromElement(Rows,a.OriginalSource as DependencyObject) is ListBoxItem item)
                 DropEntry(s, ((RowView)item.Content).Item, a.GetPosition(item).Y/Math.Max(1,item.ActualHeight));
-            else if (p.Classic) DropEntry(s,null,0);
+            else if (TreeMode) DropEntry(s,null,0);
         };
     }
     void Remember()
@@ -105,9 +106,9 @@ public partial class MainWindow
     }
     void Refresh(bool restore = true, Guid? focus = null)
     {
-        LayoutMode();
-        if (p.Classic && focus is Guid key && Lib.Get(key) is Entry found) p.Expanded.UnionWith(catalog.Ancestors(found.Parent));
         if (CurrentFolder is Guid g && !catalog.ById.ContainsKey(g)) p.View = views[0];
+        LayoutMode();
+        if (TreeMode && focus is Guid key && Lib.Get(key) is Entry found) p.Expanded.UnionWith(catalog.Ancestors(found.Parent));
         var folder = Lib.Get(CurrentFolder);
         SectionName.Text = folder == null ? p.View : folder.Title + (folder.Badge == "" ? "" : "   ·   " + folder.Badge);
         SearchMode.Content = p.AllSearch ? "Везде" : "Ctrl + F";
@@ -132,7 +133,7 @@ public partial class MainWindow
             "Частота" => data.OrderByDescending(i => i.Uses),
             _ => p.View == views[2] ? data.OrderByDescending(i => i.LastUse) : data.OrderBy(i => i.Order)
         };
-        var rows = p.Classic ? TreeRows(text) : data.Select(RowOf).ToList();
+        var rows = TreeMode ? TreeRows(text) : data.Select(RowOf).ToList();
         Browser.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         Welcome.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         WelcomeTitle.Text = text.Length > 0 ? "Ничего не найдено" : "Здесь пока нет шаблонов";
@@ -231,7 +232,7 @@ public partial class MainWindow
         var popup = new Popup { PlacementTarget = Sections, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 3 };
         var create = Btn("", () => { popup.IsOpen = false; EditSection(null); });
         create.Content = IconText("folder+", "Новый раздел", "Lilac"); create.Background = BrushOf("Selected"); create.HorizontalContentAlignment = HorizontalAlignment.Left;
-        var list = new ListBox { MaxHeight = Math.Max(195, ActualHeight * .55) };
+        var list = new ListBox { MaxHeight = Math.Max(195, ActualHeight * .55), FontFamily=ListFace, FontWeight=FontWeights.SemiBold };
         ListBoxItem? active = null;
         void AddRow(string id, string name, string icon, int depth = 0, Entry? e = null)
         {
@@ -320,7 +321,7 @@ public partial class MainWindow
             if (string.IsNullOrWhiteSpace(name.Text)) { name.Focus(); return; }
             var e = src with { Name = name.Text.Trim(), Keys = keys.Text==string.Join(", ",src.Keys)?src.Keys:keys.Text.Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray(), Hotkey = hot.Text.Trim(), Parent = FolderId(parents), Icon = icon.Text, Color = color.Text, Enabled = on.IsChecked == true, Modified = DateTime.UtcNow };
             if (!CheckEntry(w, e, out var next)) return;
-            if (Commit(next,e.Id)) { w.Close(); if (!p.Classic) Switch(e.Id.ToString()); }
+            if (Commit(next,e.Id)) { w.Close(); if (!TreeMode) Switch(e.Id.ToString()); }
         }, "Primary"); ok.IsDefault = true;
         w.Content = Stack(Field("Название", name), Pair(Field("Сокращение", keys), Field("Горячая клавиша", hot)), more, Line(ok, Btn("Отмена", w.Close).Gap(9)).Gap(top: 8)).Gap(20, 20, 20, 20);
         w.ContentRendered += (_, _) => name.Focus(); w.ShowDialog();

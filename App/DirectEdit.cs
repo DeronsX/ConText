@@ -19,20 +19,39 @@ internal static class DirectEdit
         var name=new StringBuilder(128);
         if (GetClassName(t.Focus,name,name.Capacity)==0) return false;
         string cls=name.ToString();
-        if (!cls.Equals("Edit",StringComparison.OrdinalIgnoreCase) &&
-            !cls.StartsWith("WindowsForms10.EDIT.",StringComparison.OrdinalIgnoreCase)) return null;
-        if (SendMessageTimeoutW(t.Focus,0xb0,0,0,0x23,160,out var sel)==0 ||
-            (sel >> 16)!=(sel&65535)) return false;
+        Native.NativeEdit(cls,0,out bool standard);
+        if (!standard) return null;
+        bool Send(uint msg, nint w, nint l, out nuint result) =>
+            SendMessageTimeoutW(t.Focus,msg,w,l,0x23,160,out result)!=0;
+        if (!Send(0xb0,0,0,out var sel)) return false;
+        if ((uint)sel==uint.MaxValue) return null; // Long documents need a UIA range.
+        if ((sel >> 16)!=(sel&65535)) return false;
         int end=(int)(sel & 65535);
         if (hit.Expected is not string expected || end<expected.Length) return false;
-        var buffer=new char[end+1];
+        // WM_GETTEXT is marshalled between processes. RichEdit 2+ uses
+        // one caret position per paragraph but may return a CR/LF pair.
+        bool rich=cls.Contains("RichEdit",StringComparison.OrdinalIgnoreCase);
+        var buffer=new char[(rich ? end*2 : end)+1];
         var pin=GCHandle.Alloc(buffer,GCHandleType.Pinned);
         try
         {
-            if (SendMessageTimeoutW(t.Focus,0xd,end+1,pin.AddrOfPinnedObject(),0x23,160,out var n)==0 || n!=(nuint)end) return false;
+            if (!Send(0xd,buffer.Length,pin.AddrOfPinnedObject(),out var n) || n>=(nuint)buffer.Length) return false;
+            if (rich)
+            {
+                int written=0;
+                for (int i=0;i<(int)n && written<end;i++)
+                {
+                    char c=buffer[i];
+                    buffer[written++]=c;
+                    if (c=='\r' && i+1<(int)n && buffer[i+1]=='\n') i++;
+                }
+                if (written!=end) return false;
+            }
+            else if (n!=(nuint)end) return false;
             int offset=end-expected.Length;
             return buffer.AsSpan(offset,expected.Length).SequenceEqual(expected) &&
-                (offset==0 || !Matcher.WordCharacter(buffer[offset-1])) && t.Same;
+                (offset==0 || !Matcher.WordCharacter(buffer[offset-1])) &&
+                Send(0xb0,0,0,out var again) && again==sel && t.Same;
         }
         finally { pin.Free(); Array.Clear(buffer); }
     }

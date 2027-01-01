@@ -69,7 +69,7 @@ internal sealed class FieldEditor
         c.Tag=spec.Id;
         c.BaselineAlignment=BaselineAlignment.Center;
         // Detached inline controls may still be measured during deletion and undo.
-        button.FontFamily=TemplateFace; button.MaxWidth=248;
+        button.FontFamily=ListFace; button.MaxWidth=248;
         button.Padding=new(7,1,7,2); button.Margin=new(2,1,2,1); button.FontSize=13;
         button.FontWeight=FontWeights.SemiBold; button.Focusable=false;
         button.Ref(Control.ForegroundProperty,"Lilac").Ref(Control.BackgroundProperty,"Selected");
@@ -103,7 +103,7 @@ internal sealed class FieldEditor
     {
         var f=current ?? new FieldSpec();
         var w=Dialog(owner,current==null?"Добавить поле":"Изменить поле",480);
-        var name=Box(f.Name); var initial=Box(current==null?box.Selection.Text:f.Default);
+        var name=Box(f.Name); var initial=Box(current==null?box.Selection.Text.ReplaceLineEndings(" "):f.Default);
         var hint=Box(f.Hint); var required=Check("Обязательно для заполнения",f.Required);
         var type=Combo(kinds,kinds[(int)f.Kind]);
         var choices=Box(string.Join(Environment.NewLine,f.Choices));
@@ -112,6 +112,7 @@ internal sealed class FieldEditor
         var format=Box(f.Format);
         var formatRow=Field("Формат",format);
         var choicesRow=Field("Варианты по одному в строке",choices);
+        var multiple=Check("Можно выбрать несколько вариантов",f.Multiple);
         var info=Label("Поле использует только текст последней пользовательской копии. Значение не записывается в шаблон.","Muted",13);
         var err=Label("","Gold",13);
         var defaultRow=Field("Значение по умолчанию",initial);
@@ -122,10 +123,12 @@ internal sealed class FieldEditor
             bool date=kind is FieldKind.Date or FieldKind.Today;
             formatRow.Visibility = date || kind is FieldKind.Time or FieldKind.Now ? Visibility.Visible : Visibility.Collapsed;
             ((TextBlock)formatRow.Children[0]).Text=date?"Формат даты   ·   dd.MM.yyyy":"Формат времени   ·   HH:mm";
-            choicesRow.Visibility=kind==FieldKind.Choice?Visibility.Visible:Visibility.Collapsed;
+            multiple.Visibility=choicesRow.Visibility=kind==FieldKind.Choice?Visibility.Visible:Visibility.Collapsed;
             info.Visibility=kind==FieldKind.Clipboard?Visibility.Visible:Visibility.Collapsed;
             initial.AcceptsReturn=kind==FieldKind.Multiline;
-            initial.Height=initial.AcceptsReturn?72:double.NaN;
+            initial.Height=initial.AcceptsReturn?72:38;
+            initial.TextWrapping=initial.AcceptsReturn?TextWrapping.Wrap:TextWrapping.NoWrap;
+            if (kind==FieldKind.Text) initial.Text=initial.Text.ReplaceLineEndings(" ");
             initial.VerticalScrollBarVisibility=initial.AcceptsReturn?ScrollBarVisibility.Auto:ScrollBarVisibility.Hidden;
             hintRow.Visibility=kind<=FieldKind.Time?Visibility.Visible:Visibility.Collapsed;
             defaultRow.Visibility=required.Visibility=kind<=FieldKind.Clipboard?Visibility.Visible:Visibility.Collapsed;
@@ -136,6 +139,7 @@ internal sealed class FieldEditor
             var kind=(FieldKind)type.SelectedIndex;
             var data=f with {Name=name.Text.Trim(), Kind=kind, Hint=hint.Text.Trim(), Required=required.IsChecked==true,
                 Default=kind<=FieldKind.Clipboard?initial.Text:"", Format=format.Text.Trim(),
+                Multiple=kind==FieldKind.Choice && multiple.IsChecked==true,
                 Choices=kind==FieldKind.Choice?choices.Text.Split(['\n','\r'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries):[]};
             try
             {
@@ -154,7 +158,7 @@ internal sealed class FieldEditor
             occurrence.SiblingInlines?.Remove(occurrence); changed(); w.Close();
         },"Flat").Gap(8));
         w.Content=new ScrollViewer { VerticalScrollBarVisibility=ScrollBarVisibility.Auto, Content=Stack(
-            Field("Название поля",name),Field("Тип поля",type),choicesRow,formatRow,info,defaultRow,hintRow,required,
+            Field("Название поля",name),Field("Тип поля",type),choicesRow,multiple,formatRow,info,defaultRow,hintRow,required,
             err.Gap(top:5),actions.Gap(top:10)).Gap(20,18,20,20)};
         w.ContentRendered+=(_,_)=>name.Focus(); w.ShowDialog(); box.Focus();
     }

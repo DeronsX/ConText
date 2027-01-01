@@ -34,13 +34,13 @@ public static class Exchange
         if (new FileInfo(path).Length > AText.Limit) throw new InvalidDataException("Максимальный размер 64 МиБ.");
         var ext = Ext(path);
         if (ext == ".atext") return AText.Import(File.ReadAllBytes(path));
-        if (ext is ".json" or ".context") return JsonSerializer.Deserialize<Library>(File.ReadAllText(path))!.Check();
+        if (ext is ".json" or ".context") return JsonSerializer.Deserialize<Library>(File.ReadAllText(path))!.PrepareImport();
         if (ext == ".xml")
         {
             using var reader = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = AText.Limit });
             var root = XElement.Load(reader);
             if (root.Name != "ConText" || (string?)root.Attribute("version") != "1") throw new InvalidDataException("Ожидается XML ConText 1.");
-            return new Library { Header = (string?)root.Element("Header") is { Length: > 0 } h ? h : null, Items = root.Elements("Entry").Select(x => JsonSerializer.Deserialize<Entry>(x.Value)!).ToList() }.Check();
+            return new Library { Header = (string?)root.Element("Header") is { Length: > 0 } h ? h : null, Items = root.Elements("Entry").Select(x => JsonSerializer.Deserialize<Entry>(x.Value)!).ToList() }.PrepareImport();
         }
         if (ext == ".txt" && !File.ReadLines(path).FirstOrDefault()!.StartsWith("\"Id\"\t", StringComparison.Ordinal))
             return new Library().Put(new Entry { Name = Path.GetFileNameWithoutExtension(path), Text = File.ReadAllText(path) }).Check();
@@ -72,6 +72,6 @@ public static class Exchange
             else if (!full && a.Length == 3) lib.Items.Add(new Entry { Name = a[0], Keys = a[1].Split(';', StringSplitOptions.RemoveEmptyEntries), Text = a[2], Order = n });
             else throw new InvalidDataException("Нужны столбцы Название, Сокращение, Текст.");
         }
-        return lib.Check();
+        return lib.PrepareImport();
     }
 }

@@ -1,4 +1,3 @@
-using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Threading;
 
@@ -22,7 +21,7 @@ public partial class MainWindow
             {
                 a.Handled = true;
                 underline = null;
-                if (!a.IsRepeat) { Painted = true; ShowBrand(); Theme(p.Look); }
+                if (!a.IsRepeat) { Painted = !Painted; ShowBrand(); Theme(p.Look); }
             }
             else if (a.Key == Key.U && Keyboard.FocusedElement is RichTextBox box)
             {
@@ -37,19 +36,18 @@ public partial class MainWindow
             underline = null;
         };
         Deactivated += (_, _) => underline = null;
-        FolderTree.Click += (_, _) => FolderPopup();
         NewFolder.Content = IconText("folder+", "Новая папка");
         NewFolder.Click += (_, _) => EditSection(null);
         Rows.PreviewMouseLeftButtonUp += (_, a) =>
         {
-            if (!p.Classic || a.OriginalSource is not DependencyObject source ||
+            if (!TreeMode || Keyboard.Modifiers != ModifierKeys.None || a.OriginalSource is not DependencyObject source ||
                 ItemsControl.ContainerFromElement(Rows,source) is not ListBoxItem { Content: RowView { Item.Folder:true } row }) return;
             a.Handled = true;
             Expand(row.Item, !row.Open);
         };
         Rows.PreviewKeyDown += (_, a) =>
         {
-            if (!p.Classic || Rows.SelectedItem is not RowView row) return;
+            if (!TreeMode || Rows.SelectedItem is not RowView row) return;
             var e = row.Item;
             if (a.Key == Key.Left)
             {
@@ -83,7 +81,8 @@ public partial class MainWindow
         },DispatcherPriority.Loaded);
     }
 
-    Guid? Destination => !p.Classic ? CurrentFolder :
+    bool TreeMode => p.Classic || p.View == views[0];
+    Guid? Destination => !TreeMode ? CurrentFolder :
         Rows.SelectedItem is RowView row ? row.Item.Folder ? row.Item.Id : row.Item.Parent : null;
 
     void Expand(Entry item, bool open)
@@ -96,19 +95,21 @@ public partial class MainWindow
 
     void LayoutMode()
     {
-        StandardNav.Visibility=Sort.Visibility=SearchMode.Visibility=p.Classic ? Visibility.Collapsed : Visibility.Visible;
+        Sort.Visibility=SearchMode.Visibility=TreeMode ? Visibility.Collapsed : Visibility.Visible;
+        StandardNav.Visibility=p.Classic ? Visibility.Collapsed : Visibility.Visible;
         NewFolder.Visibility=p.Classic ? Visibility.Visible : Visibility.Collapsed;
         var mode=p.Classic ? SelectionMode.Single : SelectionMode.Extended;
-        if (Rows.SelectionMode==mode) return;
+        var style=(DataTemplate)FindResource(TreeMode?"TreeRow":"Row");
+        if (Rows.SelectionMode==mode && Rows.ItemTemplate==style) return;
         updating=true;
         Rows.SelectedItem=null;
         Rows.SelectionMode=mode;
-        Rows.ItemTemplate=(DataTemplate)FindResource(p.Classic?"TreeRow":"Row");
-        Rows.ItemContainerStyle=p.Classic?(Style)FindResource("CompactRow"):null;
+        Rows.ItemTemplate=style;
+        Rows.ItemContainerStyle=TreeMode?(Style)FindResource("CompactRow"):null;
         updating=false;
     }
 
-    List<RowView> TreeRows(string query, bool folders=false)
+    List<RowView> TreeRows(string query)
     {
         HashSet<Guid>? filter=null;
         if (query!="")
@@ -118,59 +119,8 @@ public partial class MainWindow
                 e.Title.Contains(query,StringComparison.OrdinalIgnoreCase) || e.Badge.Contains(query,StringComparison.OrdinalIgnoreCase))))
                 foreach (var id in catalog.Ancestors(item.Id)) if (!filter.Add(id)) break;
         }
-        return catalog.Outline(filter==null?p.Expanded:null,folders,filter)
+        return catalog.Outline(filter==null?p.Expanded:null,false,filter)
             .Select(r=>new RowView(r.Item,"",catalog.Active(r.Item),r.Depth,filter!=null||p.Expanded.Contains(r.Item.Id))).ToList();
-    }
-
-    void FolderPopup()
-    {
-        p.Expanded.UnionWith(catalog.Ancestors(CurrentFolder));
-        var popup = new Popup { PlacementTarget=FolderTree, Placement=PlacementMode.Bottom, StaysOpen=false, VerticalOffset=4 };
-        var tree = new ListBox { ItemTemplate=(DataTemplate)FindResource("TreeRow"), ItemContainerStyle=(Style)FindResource("CompactRow"),
-            MaxHeight=Math.Max(200,ActualHeight*.56),AllowDrop=true };
-        var all = Btn("Все разделы",()=>{popup.IsOpen=false; Switch(views[0]);},"Flat");
-        all.HorizontalContentAlignment=HorizontalAlignment.Left;
-        if (p.View==views[0]) all.Background=BrushOf("Selected");
-        var create=Btn("Новая папка",()=>{popup.IsOpen=false; EditSection(null);},"Flat");
-        popup.Child=new Border { Width=Math.Max(310,StandardNav.ActualWidth),Padding=new(6),BorderThickness=new(1),
-            BorderBrush=BrushOf("Line"),Background=BrushOf("Panel"),Child=Stack(all,tree,create) };
-        void Draw(Guid? focus)
-        {
-            var rows=TreeRows("",true);
-            tree.ItemsSource=rows;
-            tree.SelectedItem=rows.FirstOrDefault(e=>e.Item.Id==focus);
-            if (tree.SelectedItem!=null) tree.ScrollIntoView(tree.SelectedItem);
-        }
-        void Toggle(RowView r)
-        {
-            if (r.Open) p.Expanded.Remove(r.Item.Id); else p.Expanded.Add(r.Item.Id);
-            Draw(r.Item.Id);
-        }
-        void Select(RowView r) { popup.IsOpen=false; Switch(r.Item.Id.ToString()); }
-        tree.PreviewMouseLeftButtonUp+=(_,a)=>
-        {
-            if (ItemsControl.ContainerFromElement(tree,a.OriginalSource as DependencyObject) is not ListBoxItem {Content:RowView r}) return;
-            a.Handled=true;
-            if (a.OriginalSource is Grid { Tag:"fold" }) Toggle(r); else Select(r);
-        };
-        tree.PreviewMouseRightButtonDown+=(_,a)=>
-        {
-            if (ItemsControl.ContainerFromElement(tree,a.OriginalSource as DependencyObject) is not ListBoxItem {Content:RowView r} row) return;
-            a.Handled=true; popup.StaysOpen=true; SectionActions(row,r.Item,popup);
-        };
-        tree.PreviewKeyDown+=(_,a)=>
-        {
-            if (a.Key==Key.Escape) { popup.IsOpen=false; a.Handled=true; return; }
-            if (tree.SelectedItem is not RowView r) return;
-            if (a.Key==Key.Enter) Select(r);
-            else if (a.Key==Key.Right && !r.Open || a.Key==Key.Left && r.Open) Toggle(r);
-            else if (a.Key==Key.Left && r.Item.Parent is Guid id) Draw(id);
-            else return;
-            a.Handled=true;
-        };
-        Draw(CurrentFolder);
-        popup.Opened+=(_,_)=>tree.Focus();
-        popup.IsOpen=true;
     }
 
     void DropEntry(Entry source, Entry? target, double fraction)

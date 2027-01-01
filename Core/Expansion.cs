@@ -10,6 +10,15 @@ public record Hit(Entry Item, int Delete, string Suffix, bool MayContinue = fals
     public string? Alias { get; init; }
     public string? Expected => Alias == null ? null : Delete > StringInfo.ParseCombiningCharacters(Alias).Length ? Alias + Suffix : Alias;
     public Entry? Section { get; init; }
+    public Entry[]? Alternatives { get; init; }
+    public char? ConfirmedBy { get; init; }
+    public Hit Pick(Entry selected)
+    {
+        var key = Alternatives == null || !Alternatives.Any(e=>e.Id==selected.Id) ? Item : selected;
+        string suffix = ConfirmedBy is char c ? Kept(key,c) : Suffix;
+        return new(selected,Delete,suffix) { Alias=Alias, Section=key };
+    }
+    internal static string Kept(Entry e,char c) => !e.Keep ? "" : c=='\r' ? "\r\n" : c.ToString();
 }
 public sealed class Matcher
 {
@@ -17,17 +26,24 @@ public sealed class Matcher
     {
         public Dictionary<char, Node>? Children;
         public List<(Entry Item, int Delete, string Key)>? Matches;
+        public Dictionary<int,Entry[]>? Options;
     }
+    static int Activation(Entry item) => item.Trigger switch
+    {
+        Trigger.Instant => -1, Trigger.Space => ' ', Trigger.Enter => '\r', Trigger.Tab => '\t',
+        Trigger.Custom when item.Delimiter.Length==1 => item.Delimiter[0], _ => -2
+    };
     readonly Node root = new(), forward = new();
     readonly char[] buffer = new char[258];
     int length, capacity;
     bool atBoundary = true;
     public Matcher(Catalog catalog)
     {
+        List<Node> collisions = [];
         foreach (var e in catalog.Library.Items.Where(e => catalog.Active(e) && e.Trigger != Trigger.Hotkey))
             foreach (var k in e.Keys.Where(k => k.Length > 0))
             {
-                Add(k, e);
+                Add(k, e, collisions);
                 if (e.AnyLayout)
                 {
                     const string en = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?";
@@ -35,14 +51,21 @@ public sealed class Matcher
                     foreach (var (from, to) in new[] { (en, ru), (ru, en) })
                     {
                         var alias = new string(k.Select(c => from.IndexOf(c) is int ix && ix >= 0 ? to[ix] : c).ToArray());
-                        if (alias != k) Add(alias, e);
+                        if (alias != k) Add(alias, e, collisions);
                     }
                 }
+            }
+        // Prepare menus once. The input callback only looks up the shared array.
+        foreach (var node in collisions)
+            foreach (var group in node.Matches!.GroupBy(x=>Activation(x.Item)))
+            {
+                var choices=group.Select(x=>x.Item).DistinctBy(e=>e.Id).ToArray();
+                if (choices.Length>1) (node.Options ??= [])[group.Key]=choices;
             }
     }
     // Both indexes use the original UTF-16 units. A different case must
     // neither expand an entry nor delay one by creating a false prefix.
-    void Add(string key, Entry e)
+    void Add(string key, Entry e, List<Node> collisions)
     {
         capacity = Math.Max(capacity, key.Length + 1);
         var next = forward;
@@ -60,6 +83,7 @@ public sealed class Matcher
             if (!edges.TryGetValue(c, out var child)) edges[c] = child = new();
             at = child;
         }
+        if (at.Matches?.Count==1) collisions.Add(at);
         (at.Matches ??= []).Add((e, StringInfo.ParseCombiningCharacters(key).Length, key));
     }
     public void Reset() { Array.Clear(buffer, 0, length); length = 0; atBoundary = true; }
@@ -112,18 +136,14 @@ public sealed class Matcher
             if (n.Matches == null || !StartsWord(j)) continue;
             foreach (var (item, delete, key) in n.Matches)
             {
-                bool ok = item.Trigger switch
+                int activation = delimiter is char ch ? ch : -1;
+                if (Activation(item)!=activation) continue;
+                string suffix = delimiter is char confirmed ? Hit.Kept(item,confirmed) : "";
+                hit = new(item,delete,suffix,delimiter == null && CanGrow(j))
                 {
-                    Trigger.Instant => delimiter == null,
-                    Trigger.Enter => delimiter == '\r',
-                    Trigger.Tab => delimiter == '\t',
-                    Trigger.Space => delimiter == ' ',
-                    Trigger.Custom => delimiter != null && item.Delimiter.Length == 1 && item.Delimiter[0] == delimiter,
-                    _ => false
+                    Alias=key, ConfirmedBy=delimiter, Alternatives=n.Options?.GetValueOrDefault(activation)
                 };
-                if (!ok) continue;
-                string suffix = item.Keep && delimiter != null ? (delimiter == '\r' ? "\r\n" : delimiter.ToString()!) : "";
-                hit = new(item, delete, suffix, delimiter == null && CanGrow(j)) { Alias=key }; break;
+                break;
             }
         }
         return hit;
@@ -144,7 +164,7 @@ public sealed class Matcher
             buffer[length++] = c;
             hit = Find(null);
             if (hit == null && c == ' ' && pending is { MayContinue: true, Delete: < 256 } && !CanGrow(length - 1))
-                hit = new(pending.Item, pending.Delete + 1, " ") { Alias=pending.Alias };
+                hit = pending with { Delete=pending.Delete + 1, Suffix=" ", MayContinue=false };
         }
         if (hit is { MayContinue: false } || char.IsControl(c)) Reset();
         return hit;

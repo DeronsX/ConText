@@ -67,7 +67,7 @@ public sealed class Store : IDisposable
             // Repair the display/expansion view of older aText imports without modifying their source JSON.
             if (e is { Source: not null, BodyEdited: false, Folder: false, Text: "", Html.Length: > 0 })
                 e = e with { Text = AText.Body(e.Text, e.Html) };
-            lib.Items.Add(e);
+            lib.Items.Add(ArchiveFields.Adapt(e));
         }
         return lib.Check();
     }

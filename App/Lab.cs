@@ -64,10 +64,13 @@ internal static class Lab
             new Entry { Parent = promo.Id, Keys = ["промо2", "ghjvj2"], Text = "Short" },
             new Entry { Parent = promo.Id, Keys = ["промо20", "ghjvj20"], Text = "Long" },
             new Entry { Keys = ["VPN", "ВПН", "vps"], Text = "Tunnel" },
+            new Entry { Keys = ["zzi"], Name="Запрос 21", Text="ID <atext flags='4' type='field'>✎</atext> / <atext type='field' fieldtype2='2' item0='55' item1='70'>✎≡Сумма</atext>" },
+            new Entry { Keys = ["zzd"], Name="Заявка 1", Text="One" },
+            new Entry { Keys = ["zzd"], Name="Заявка 2", Text="Two <atext flags='4' type='field'>✎</atext>" },
             new Entry { Keys = ["zzp"], Text = "Prefix" },
             new Entry { Keys = ["zzp1"], Text = "Extended" });
         var imported = AText.Import(AText.Export(fixture));
-        lib = lib.Merge(imported.Put(imported.Get(promo.Id)! with { AnyLayout = true }), _ => Resolution.Cancel);
+        lib = lib.Merge(imported.Put(imported.Get(promo.Id)! with { AnyLayout = true }), _ => Resolution.KeepAll);
         string[] names = ["Адрес офиса", "Ответ на вопрос", "Письмо клиенту", "Благодарность", "Контактные данные", "Статус заказа", "Договор", "Завершение диалога"];
         for (int i = 0; i < names.Length; i++)
             lib.Items.Add(new Entry { Parent = group.Id, Name = names[i], Text = "Test", Order = i + 2 });

@@ -14,6 +14,8 @@ internal sealed class SectionPopup
     readonly Stack<(Entry[] Items, int Index)> history = new();
     Func<Guid, Entry[]>? children;
     Native.Target target;
+    MenuPosition position;
+    System.Drawing.Point anchorPoint;
     int remainder;
     public Action<Entry?> Finish = null!;
     public bool ContainsPoint(System.Drawing.Point pt) => bounds.Contains(pt);
@@ -29,7 +31,7 @@ internal sealed class SectionPopup
         var shell = new Border { Padding = new Thickness(2), BorderThickness = new Thickness(1), Child = list, UseLayoutRounding = true };
         shell.SetResourceReference(Border.BackgroundProperty, "Panel");
         shell.SetResourceReference(Border.BorderBrushProperty, "Line");
-        list.SetResourceReference(Control.FontFamilyProperty, "TemplateFace");
+        list.SetResourceReference(Control.FontFamilyProperty, "ListFace");
         list.FontSize = 13;
         list.FontWeight = FontWeights.SemiBold;
         var style = new Style(typeof(ListBoxItem), (Style)Application.Current.FindResource(typeof(ListBoxItem)));
@@ -69,9 +71,11 @@ internal sealed class SectionPopup
         list.Arrange(new Rect(0, 0, 350, 37));
         list.ItemsSource = null;
     }
-    public void Open(Native.Target anchor, Entry[] items, Func<Guid, Entry[]> nested)
+    public void Open(Native.Target anchor, Entry[] items, Func<Guid, Entry[]> nested, MenuPosition placement)
     {
         history.Clear(); target = anchor; children = nested;
+        position=placement;
+        anchorPoint=position==MenuPosition.Mouse ? System.Windows.Forms.Cursor.Position : Native.Caret(target);
         ShowLevel(items, 0);
     }
     public void EnterFolder()
@@ -102,15 +106,14 @@ internal sealed class SectionPopup
         list.FontSize = Math.Clamp((double)Application.Current.FindResource("Size") - 2, 12, 14);
         pointer = System.Windows.Forms.Cursor.Position;
         list.ItemsSource = items; list.SelectedIndex = index; list.ScrollIntoView(items[index]);
-        var pt = Native.Caret(target);
-        var area = System.Windows.Forms.Screen.FromPoint(pt).WorkingArea;
+        var area = (position==MenuPosition.Center ? System.Windows.Forms.Screen.FromHandle(target.Hwnd)
+            : System.Windows.Forms.Screen.FromPoint(anchorPoint)).WorkingArea;
         var scale = VisualTreeHelper.GetDpi(list).DpiScaleX;
         int row = (int)Math.Ceiling(27 * scale) + 2 * (int)Math.Round(scale);
         int h = Math.Min(area.Height, Math.Min(7, items.Length) * row + (int)Math.Ceiling(7 * scale));
         int width = Math.Min(area.Width, (int)Math.Round(350 * scale));
-        int x = Math.Max(area.Left, Math.Min(area.Right - width, pt.X));
-        int y = pt.Y + h + 6 > area.Bottom ? Math.Max(area.Top, pt.Y - h - 20) : pt.Y + 6;
-        bounds = new(x, y, width, h);
+        bounds = MenuLayout.Place(position,area,anchorPoint,width,h,scale);
+        int x=bounds.X, y=bounds.Y;
         if (!SetWindowPos(host.Handle, -1, x, y, width, h, 0x50)) Finish(null); // SHOWWINDOW | NOACTIVATE
     }
     public void Hide()

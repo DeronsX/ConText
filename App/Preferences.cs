@@ -4,6 +4,12 @@ namespace ConText;
 
 public sealed class Look
 {
+    public Look Snapshot()
+    {
+        var copy = (Look)MemberwiseClone();
+        copy.Colors = new(Colors);
+        return copy;
+    }
     public string Mode { get; set; } = "Тёмная";
     public Dictionary<string, string> Colors { get; set; } = [];
     public string Font { get; set; } = "Inter";
@@ -18,6 +24,7 @@ public sealed class Look
 }
 public sealed class Preferences
 {
+    public Dictionary<string,Look> Themes { get; set; } = [];
     public Look Look { get; set; } = new();
     public bool StartHidden { get; set; }
     public bool AutoStart { get; set; }
@@ -49,6 +56,7 @@ public sealed class Preferences
     public string View { get; set; } = "Все разделы";
     public string Sort { get; set; } = "Порядок";
     public string Format { get; set; } = "context";
+    public MenuPosition MenuPosition { get; set; }
     public bool Classic { get; set; }
     public HashSet<Guid> Expanded { get; set; } = [];
     public bool AllSearch { get; set; }
@@ -72,6 +80,10 @@ public sealed class Preferences
         if (p.Expanded == null || p.Look?.Colors == null || p.Recent == null || p.Last == null || p.Scroll == null || p.View == null ||
             p.Exclusions == null || p.SearchKey == null || p.PauseKey == null || p.Profiles == null || p.Games == null ||
             p.BackupFolder == null || !Enum.IsDefined(p.Trigger) || !Enum.IsDefined(p.Method)) throw new InvalidDataException();
+        if (!Enum.IsDefined(p.MenuPosition)) p.MenuPosition = MenuPosition.Caret;
+        p.Themes ??= [];
+        if (p.Themes.Any(x=>string.IsNullOrWhiteSpace(x.Key) || x.Value?.Colors == null || x.Value.Font == null))
+            throw new InvalidDataException("Не удалось прочитать сохранённую тему.");
         if (p.Look is { Motion: not null, Font: "Manrope", Size: 14, Weight: 500 })
         {
             p.Look.Font = "Inter";

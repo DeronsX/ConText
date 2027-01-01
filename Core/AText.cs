@@ -38,6 +38,8 @@ public static class AText
     {
         var (header, root, _) = Unpack(bytes);
         var lib = new Library { Header = header.ToJsonString() };
+        var used = new HashSet<Guid>();
+        int repaired = 0;
         void Visit(JsonArray children, Guid? parent, int level)
         {
             if (level > 32 && children.Count != 0) throw new InvalidDataException("Слишком глубокая вложенность.");
@@ -50,32 +52,38 @@ public static class AText
                 if (sub != null) obj.Remove("13");
                 var html = folder ? null : (string?)obj["5"];
                 var text = folder ? "" : Body((string?)obj["4"], html);
+                var id = Guid.Parse((string)obj["0"]!);
+                if (!used.Add(id))
+                {
+                    do id = Guid.NewGuid(); while (!used.Add(id));
+                    repaired++;
+                }
                 var e = new Entry
                 {
-                    Id = Guid.Parse((string)obj["0"]!),
+                    Id = id,
                     Parent = parent,
                     Order = order++,
                     Folder = folder,
-                    Name = (string?)obj["2"] ?? "",
+                    Name = !folder && ArchiveFields.Value(obj,"10") is { Length: > 0 } title ? title : ArchiveFields.Value(obj,"2"),
                     Keys = folder ? (obj["14"] is JsonValue value && value.TryGetValue<string>(out var alias) && alias.Length is > 0 and <= 256 ? [alias] : []) : obj["1"]?.Deserialize<string[]>() ?? [],
                     Text = text,
                     Html = html,
                     Source = obj.ToJsonString(),
                     ChildrenArray = sub != null
                 };
-                lib.Items.Add(e);
+                lib.Items.Add(ArchiveFields.Adapt(e,obj));
                 if (sub != null) Visit(sub, e.Id, level + 1);
             }
         }
         Visit(root, null, 0);
-        return lib.Check();
+        return (lib with { ReassignedIds = repaired }).Check();
     }
     public static byte[] Export(Library lib)
     {
         if (lib.Items.Any(e => e.Folder && e.Keys.Length>1))
             throw new InvalidDataException("Для этого формата у папки допустимо одно сокращение. Выберите .context или JSON.");
-        if (lib.Items.Any(e => e.Fields.Length != 0))
-            throw new InvalidDataException("Формат не поддерживает заполняемые поля. Выберите .context или JSON.");
+        if (lib.Items.Any(e => e.Fields.Length != 0 && (e.BodyEdited || !e.ArchiveAdapted || e.Source == null)))
+            throw new InvalidDataException("Новые и изменённые поля сохраняются только в собственных форматах. Выберите .context или JSON.");
         if (new Catalog(lib).Outline().Any(r => r.Depth > 32))
             throw new InvalidDataException("Слишком много уровней для этого формата. Выберите .context или JSON.");
         var header = lib.Header is null ? new JsonObject { ["0"] = Guid.NewGuid().ToString(), ["1"] = true } : JsonNode.Parse(lib.Header)!.AsObject();
@@ -87,7 +95,8 @@ public static class AText
             {
                 var o = e.Source == null ? new JsonObject() : JsonNode.Parse(e.Source)!.AsObject();
                 if (!Guid.TryParse((string?)o["0"], out var old) || old != e.Id) o["0"] = e.Id.ToString();
-                if (e.Name != "" || o.ContainsKey("2") || e.Folder) o["2"] = e.Name;
+                string nameKey = e.Folder || o.ContainsKey("2") && !o.ContainsKey("10") ? "2" : "10";
+                if (e.Folder || e.Name != ArchiveFields.Value(o,nameKey)) o[nameKey] = e.Name;
                 if (e.Folder)
                 {
                     o["99"] = 1;
@@ -118,7 +127,7 @@ public static class AText
     {
         if (e.Source == null) return false;
         var o = JsonNode.Parse(e.Source)!.AsObject();
-        var known = e.Folder ? new[] { "0", "2", "13", "14", "99" } : new[] { "0", "1", "2", "3", "4", "5" };
+        var known = e.Folder ? new[] { "0", "2", "13", "14", "99" } : new[] { "0", "1", "2", "3", "4", "5", "10" };
         return o.Any(k => !known.Contains(k.Key)) || !e.Folder && (string?)o["3"] is not ("r" or "t");
     });
 }

@@ -29,16 +29,22 @@ public partial class MainWindow
             int repeated = incoming.Items.Sum(i => i.Keys.Count(k => !seen.Add(k)));
             var keys = seen.Order(StringComparer.Ordinal).ToArray();
             int prefixes = keys.Zip(keys.Skip(1)).Count(pair => pair.Second.StartsWith(pair.First, StringComparison.Ordinal));
-            var msg = $"Разделов  {folders}  ·  С сокращением  {groups}\nШаблонов  {incoming.Items.Count - folders}  ·  С сокращениями  {aliases}\nБез сокращения  {noKey}  ·  Без текста  {empty}\n\nПовторных UUID  {dup}\nСовпадающих сокращений  {repeated}\nОбщих префиксов  {prefixes}\nЗаписей с дополнительными полями  {AText.Unsupported(incoming)}\n\nНеизвестные служебные поля сохраняются без выполнения. Перед импортом ConText сохранит текущую библиотеку.";
+            int fields = incoming.Items.Sum(e=>e.Fields.Length);
+            int review = incoming.Items.Count(e=>e.ReviewFields);
+            var msg = $"Разделов  {folders}  ·  С сокращением  {groups}\nШаблонов  {incoming.Items.Count - folders}  ·  С сокращениями  {aliases}\nБез сокращения  {noKey}  ·  Без текста  {empty}\nЗаполняемых полей  {fields}\n\nСовпадений с библиотекой по ID  {dup}\nСовпадающих сокращений  {repeated}\nОбщих префиксов  {prefixes}\n";
+            if (incoming.ReassignedIds > 0) msg+=$"Повторных ID в файле  {incoming.ReassignedIds}. Назначены новые номера. Все записи сохранены.\n";
+            if (review > 0) msg+=$"Шаблонов для проверки  {review}. Для внешних ссылок без доступного значения потребуется ручной ввод.\n";
+            msg+="\nПеред импортом ConText сохранит текущую библиотеку.";
             int clipboardCount=incoming.Items.Count(e=>e.Fields.Any(f=>f.Kind==FieldKind.Clipboard));
             if (clipboardCount!=0) msg+=$"\n\nШаблонов с чтением буфера обмена при подстановке — {clipboardCount}. Проверьте источник перед импортом.";
             bool conflict = dup + repeated > 0;
-            int choice = conflict ? Decide(this, "Импорт библиотеки", msg + "\nПри замене совпавшие сокращения перейдут к новым записям.", "Пропустить", "Заменить", "Дублировать", "Вручную", "Отмена") : Decide(this, "Импорт библиотеки", msg, "Импортировать", "Отмена");
+            int choice = conflict ? Decide(this, "Импорт библиотеки", msg + "\nЕсли сокращение совпадает, при вводе появится список активных вариантов. При замене сокращения перейдут к новым записям.",
+                "Загрузить все", "Пропустить совпадения", "Заменить", "Вручную", "Отмена") : Decide(this, "Импорт библиотеки", msg, "Загрузить все", "Отмена");
             if (choice < 0 || choice > 3 || !conflict && choice != 0) return;
-            var merged = Lib.Merge(incoming, e =>
+            var merged = Lib.Items.Count == 0 && choice == 0 ? incoming : Lib.Merge(incoming, e =>
             {
-                int c = choice == 3 ? Decide(this, "Конфликт", e.Title + " · " + e.Badge, "Пропустить", "Заменить", "Дублировать", "Отмена") : choice;
-                return c switch { 0 => Resolution.Skip, 1 => Resolution.Replace, 2 => Resolution.Copy, _ => Resolution.Cancel };
+                int c = choice == 3 ? Decide(this, "Совпадение", e.Title + " · " + e.Badge, "Оставить оба", "Пропустить", "Заменить", "Отмена") : choice;
+                return c switch { 0 => Resolution.KeepAll, 1 => Resolution.Skip, 2 => Resolution.Replace, _ => Resolution.Cancel };
             });
             if (Commit(merged, null, true)) { Switch(views[0]); Notify("Импорт завершён"); }
         }

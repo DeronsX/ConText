@@ -23,6 +23,8 @@ try
         if (OperatingSystem.IsWindows()) WindowsUpgrade.Verify(temp, args[1], args[2], Check);
         return;
     }
+    if (args.Length == 2 && args[0] == "--import-check") { ImportTests.Verify(args[1],temp,Check); return; }
+    ImportTests.Run(temp,Check);
     UpdateTests.Run(temp, Check).GetAwaiter().GetResult();
     FeatureTests.Run(temp, Check);
     using (var store = new Store(db, temp))

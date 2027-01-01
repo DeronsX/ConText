@@ -49,6 +49,7 @@ internal static class WindowsUpgrade
         string settings = Path.Combine(root,"config","settings.json");
         using (var store = new Store(database,Path.Combine(root,"backups"))) store.Save(new Library().Put(folder,sub,entry));
         Atomic.Json(settings,new ConText.Preferences { Classic=true, Expanded=[folder.Id,sub.Id], Last=new() { ["tree"]=entry.Id },
+            MenuPosition=MenuPosition.Mouse,Themes=new() { ["Утро"]=new ConText.Look {Mode="Светлая",Size=17} },
             Hook=false,Sounds=false,SearchKey="",PauseKey="",BackupHours=0 });
 
         string marker = Path.Combine(root, "README.md");
@@ -72,6 +73,8 @@ internal static class WindowsUpgrade
         CloseTestApp(restarted,root);
         var prefs=ConText.Preferences.Read(settings);
         using var updated=new Store(database,Path.Combine(root,"backups"));
+        check(prefs.MenuPosition==MenuPosition.Mouse && prefs.Themes["Утро"] is { Mode:"Светлая", Size:17 },
+            "WPF menu placement and named theme survive update");
         check(prefs.Classic && prefs.Expanded.SetEquals([folder.Id,sub.Id]) && updated.Load().Get(entry.Id)?.Fields.Single().Id==field.Id,
             "WPF tree and inline field profile survive update");
         check(File.ReadAllText(custom) == "user" && File.ReadAllText(marker) != "before" &&

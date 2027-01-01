@@ -24,7 +24,7 @@ internal sealed class Engine : IDisposable
     SectionPopup? menu;
     Target menuTarget, current;
     Hit? group;
-    long menuStamp, revision, last, configuration, lastCharacter;
+    long userInput, menuStamp, revision, last, configuration, lastCharacter;
     (Target target, Hit hit, long stamp, long start)? pending;
     nint keyHandle, mouseHandle, focusHandle, foregroundHandle, layout;
     int posted, faulted;
@@ -80,7 +80,12 @@ internal sealed class Engine : IDisposable
                 pending = null;
                 if (!Fresh(p.stamp)) return;
                 matcher.Reset();
-                Post(() => Insert(p.target, p.hit, p.stamp, p.start));
+                if (p.hit.Alternatives != null)
+                {
+                    gate.Show();
+                    if (!Post(() => ShowMenu(p.target,p.hit,p.stamp,p.start))) gate.Close();
+                }
+                else Post(() => Insert(p.target, p.hit, p.stamp, p.start));
             };
             started.Set();
             Dispatcher.Run();
@@ -176,18 +181,18 @@ internal sealed class Engine : IDisposable
         {
             if (!Fresh(stamp)) return;
             gate.Close(); matcher.Reset();
-            if (choice != null) Post(() => Insert(target, new(choice, parent.Delete, parent.Suffix) { Section = parent.Item, Alias = parent.Alias }, stamp));
+            if (choice != null) Post(() => Insert(target, parent.Pick(choice), stamp));
         });
     }
     void ShowMenu(Target target, Hit hit, long stamp, long start)
     {
         if (!Fresh(stamp)) return;
         group = hit; menuTarget = target; menuStamp = stamp;
-        var rows = catalog.Menu(hit.Item.Id);
+        var rows = hit.Alternatives ?? catalog.Menu(hit.Item.Id);
         if (rows.Length == 0 || !target.Same || !Fresh(stamp) || target.Protected() ||
             !Allowed(target, out _)) { Finish(null); return; }
         menu ??= new SectionPopup { Finish = Finish };
-        menu.Open(target, rows, catalog.Menu);
+        menu.Open(target, rows, catalog.Menu, prefs.MenuPosition);
         if (group != null && Lab.Active) Lab.Signal(owner, 2);
         TraceLog.Write("menu", group == null ? "cancel" : "open", since: start);
     }
@@ -357,6 +362,7 @@ internal sealed class Engine : IDisposable
             }
             if (n == 0 && l != 0 && !suspended && w is 513 or 516 or 519 or 523)
             {
+                Interlocked.Increment(ref userInput);
                 if (gate.Open)
                 {
                     var point = new System.Drawing.Point(Marshal.ReadInt32(l), Marshal.ReadInt32(l, 4));
@@ -386,6 +392,7 @@ internal sealed class Engine : IDisposable
         {
             var key = Marshal.PtrToStructure<KeyboardData>(l);
             bool down = w is 256 or 260;
+            if (down && (uint)key.extra != OwnInput) Interlocked.Increment(ref userInput);
             if (key.Injected && !(Lab.Active && key.extra == Lab.Synthetic && Lab.Alive))
             {
                 if ((uint)key.extra == OwnInput)
@@ -511,9 +518,9 @@ internal sealed class Engine : IDisposable
         if (hit == null) return false;
         TraceLog.Write("matcher", hit.Item.Folder ? "group" : "hit", since: start);
         if (Lab.Stage == "match" || !Fresh(stamp)) return false;
-        if (hit.Item.Folder)
+        if (hit.Alternatives == null ? hit.Item.Folder : !hit.MayContinue)
         {
-            if (inputCatalog.Menu(hit.Item.Id).Length == 0) return false;
+            if (hit.Alternatives == null && inputCatalog.Menu(hit.Item.Id).Length == 0) return false;
             gate.Show();
             if (!Post(() => ShowMenu(target, hit, stamp, start))) { gate.Close(); return false; }
         }
@@ -728,18 +735,40 @@ internal sealed class Engine : IDisposable
             },target) : new Rendered(e.Text, 0);
             if (asked)
             {
-                if (disposed || suspended) return;
-                var active=GetForegroundWindow();
-                if (active!=0 && active!=target.Hwnd)
+                long input = Interlocked.Read(ref userInput);
+                bool Unchanged() => !disposed && !suspended && input == Interlocked.Read(ref userInput);
+                // Activation and focus notifications are queued separately. A late
+                // notification must not invalidate the confirmed, rechecked range.
+                for (int i=0; i<20 && Unchanged() && !target.Same; i++)
                 {
-                    GetWindowThreadProcessId(active,out uint pid);
-                    if (pid!=Environment.ProcessId) return;
+                    var active=GetForegroundWindow();
+                    if (active!=0 && active!=target.Hwnd)
+                    {
+                        GetWindowThreadProcessId(active,out uint pid);
+                        if (pid!=Environment.ProcessId) return;
+                    }
+                    if (i==0 && active!=target.Hwnd &&
+                        GetWindowThreadProcessId(target.Hwnd,out var ownerPid)==target.Thread && ownerPid==target.Pid)
+                        SetForegroundWindow(target.Hwnd);
+                    await Task.Delay(10);
                 }
-                if (!target.Same && !SetForegroundWindow(target.Hwnd)) return;
-                for (int i=0;i<20 && !target.Same;i++) await Task.Delay(10);
-                if (!target.Same) return;
-                stamp = Interlocked.Read(ref revision);
-                if (!await SafeField(target) || !await AtShortcut(target,hit) || !Valid()) return;
+                outcome="focus-changed";
+                if (!Unchanged() || !target.Same) return;
+                // Drain already queued focus events on the hook dispatcher.
+                await pump.InvokeAsync(()=>{}, DispatcherPriority.Background);
+                for (int retry=0;;retry++)
+                {
+                    if (!Unchanged() || !target.Same) return;
+                    stamp=Interlocked.Read(ref revision);
+                    outcome="protected-or-unknown";
+                    if (await SafeField(target))
+                    {
+                        outcome="shortcut-changed";
+                        if (await AtShortcut(target,hit) && Valid() && Unchanged()) { outcome="stale"; break; }
+                    }
+                    if (retry!=0 || !Unchanged() || !target.Same || target.Protected()) return;
+                    await Task.Delay(18);
+                }
             }
             if (Modifiers() && (!await WaitForRelease(stamp.Value) || !Valid())) return;
             string text = result.Text + hit.Suffix;

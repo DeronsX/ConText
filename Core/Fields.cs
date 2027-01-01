@@ -14,6 +14,8 @@ public sealed record FieldSpec
     public string Hint { get; init; } = "";
     public bool Required { get; init; }
     public string[] Choices { get; init; } = [];
+    public bool Multiple { get; init; }
+    public string Separator { get; init; } = ", ";
     public string Format { get; init; } = "";
     [JsonIgnore] public bool Manual => Kind <= FieldKind.Time;
     [JsonIgnore] public string Token => "{{ct:" + Id.ToString("N") + "}}";
@@ -33,6 +35,8 @@ public sealed record FieldSpec
         if (Id == Guid.Empty || string.IsNullOrWhiteSpace(Name) || Name.Length > 120 || Name.IndexOfAny(['\n','\r']) >= 0 ||
             Hint == null || Default == null || Choices == null || Format == null || Format.Length > 96 ||
             Choices.Any(string.IsNullOrWhiteSpace)) throw new InvalidDataException("Проверьте название и параметры поля.");
+        if (Multiple && (Kind != FieldKind.Choice || string.IsNullOrEmpty(Separator)))
+            throw new InvalidDataException("Проверьте разделитель вариантов.");
         if (Kind == FieldKind.Choice && (Choices.Length == 0 || Choices.Distinct().Count() != Choices.Length))
             throw new InvalidDataException("Укажите разные варианты выбора по одному в строке.");
         if (Kind is FieldKind.Date or FieldKind.Time or FieldKind.Today or FieldKind.Now)
@@ -72,7 +76,7 @@ public sealed record FieldSpec
             case FieldKind.Number:
                 if (!Regex.IsMatch(value.Trim(), @"^[+-]?[0-9]+([.,][0-9]+)?$")) throw new InvalidDataException($"Введите число в поле «{Name}».");
                 break;
-            case FieldKind.Choice when !Choices.Contains(value):
+            case FieldKind.Choice when !Choices.Contains(value) && (!Multiple || !value.Split(Separator).All(Choices.Contains)):
                 throw new InvalidDataException($"Выберите вариант для поля «{Name}».");
             case FieldKind.Date:
                 if (DateTime.TryParseExact(value.Trim(), new[] { Pattern, "dd.MM.yyyy", "yyyy-MM-dd" }, culture,

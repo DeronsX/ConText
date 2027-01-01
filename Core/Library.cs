@@ -7,7 +7,7 @@ namespace ConText.Core;
 public enum Trigger { Instant, Space, Enter, Tab, Custom, Hotkey }
 public enum Paste { Auto, Clipboard, Unicode }
 public enum ContentMode { Auto, Plain, Rich }
-public enum Resolution { Skip, Replace, Copy, Cancel }
+public enum Resolution { Skip, Replace, Copy, Cancel, KeepAll }
 public sealed record Entry
 {
     public Guid Id { get; init; } = Guid.NewGuid();
@@ -41,6 +41,8 @@ public sealed record Entry
     // Original aText node without the child array. The absence of fields is meaningful.
     public string? Source { get; init; }
     public bool ChildrenArray { get; init; }
+    public bool ArchiveAdapted { get; init; }
+    public bool ReviewFields { get; init; }
     public bool BodyEdited { get; init; }
     [JsonIgnore]
     public string Title
@@ -123,6 +125,27 @@ public sealed record Library
         }).ToList();
         return this with { Items = next };
     }
+    [JsonIgnore] public int ReassignedIds { get; init; }
+    internal Library PrepareImport()
+    {
+        // Flat files refer to parents by ID. Preserve the first folder as the target.
+        var used = new HashSet<Guid>();
+        int repaired = 0;
+        var result = Items.ToArray();
+        foreach (int i in Enumerable.Range(0,result.Length).OrderByDescending(i=>result[i].Folder))
+        {
+            var e = result[i];
+            if (!used.Add(e.Id))
+            {
+                Guid id;
+                do id = Guid.NewGuid(); while (!used.Add(id));
+                e = e with { Id = id };
+                repaired++;
+            }
+            result[i] = ArchiveFields.Adapt(e);
+        }
+        return (this with { Items = result.ToList(), ReassignedIds = repaired }).Check();
+    }
     public Library Check()
     {
         if (Version != 1 || Items is null || Items.Count > 100000) throw new InvalidDataException("Недопустимая версия или размер библиотеки.");
@@ -184,7 +207,11 @@ public sealed record Library
                         if (duplicate?.Folder == true && e.Folder) pending.Enqueue((raw.Id, duplicate.Id));
                         continue;
                     }
-                    if (action == Resolution.Copy) e = e.Duplicate(e.Order) with { Enabled = e.Folder || !conflict && e.Enabled };
+                    if (action == Resolution.KeepAll)
+                    {
+                        if (duplicate != null) e = e with { Id = Guid.NewGuid() };
+                    }
+                    else if (action == Resolution.Copy) e = e.Duplicate(e.Order) with { Enabled = e.Folder || !conflict && e.Enabled };
                     else if (conflict && !e.Folder)
                     {
                         // Keep unrelated content, remove only the conflicting aliases.

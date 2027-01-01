@@ -1,4 +1,4 @@
-Unicode true
+﻿Unicode true
 Target amd64-unicode
 RequestExecutionLevel user
 !include "MUI2.nsh"
@@ -17,6 +17,7 @@ VIAddVersionKey "LegalCopyright" "ConText"
 !define MUI_ICON "..\App\Assets\ConText.ico"
 !define MUI_UNICON "..\App\Assets\ConText.ico"
 !define MUI_ABORTWARNING
+!define MUI_COMPONENTSPAGE_NODESC
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES

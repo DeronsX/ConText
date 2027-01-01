@@ -22,6 +22,7 @@ public sealed record Entry
     public string[] Keys { get; init; } = [];
     public string Hotkey { get; init; } = "";
     public string Text { get; init; } = "";
+    public FieldSpec[] Fields { get; init; } = [];
     public string? Html { get; init; }
     public string? Rtf { get; init; }
     public Trigger Trigger { get; init; }
@@ -47,15 +48,17 @@ public sealed record Entry
         get
         {
             if (Name.Trim() is { Length: > 0 } name) return name;
-            var text = Text.AsSpan().TrimStart();
+            var text = DisplayText.AsSpan().TrimStart();
             if (text.IsEmpty) return Keys.FirstOrDefault() ?? "Без названия";
             int end = text.IndexOfAny('\r', '\n');
-            if (end < 0 && text.Length == Text.Length) return Text;
+            if (end < 0 && text.Length == Text.Length && Fields.Length == 0) return Text;
             return (end < 0 ? text : text[..end]).ToString();
         }
     }
     [JsonIgnore] public string Badge => Keys.FirstOrDefault() ?? Hotkey;
-    [JsonIgnore] public string Preview => Regex.Replace(Text[..Math.Min(Text.Length, 180)], @"\s+", " ").Trim();
+    [JsonIgnore] public string DisplayText => Fields.Length == 0 ? Text : FieldSpec.Display(this);
+    [JsonIgnore] public string MenuTitle => Folder ? "›  " + Title : Title;
+    [JsonIgnore] public string Preview => Regex.Replace(DisplayText[..Math.Min(DisplayText.Length, 180)], @"\s+", " ").Trim();
     public Entry Duplicate(int order) => this with { Id = Guid.NewGuid(), Order = order, Hotkey = "", Created = DateTime.UtcNow, Modified = DateTime.UtcNow, LastUse = null, Uses = 0 };
 }
 
@@ -70,16 +73,26 @@ public sealed record Library
     {
         var all = Items.Where(i => i.Parent.HasValue).ToLookup(i => i.Parent!.Value);
         var set = new HashSet<Guid>();
-        void Add(Guid id) { if (set.Add(id)) foreach (var child in all[id]) Add(child.Id); }
-        Add(root);
+        var queue = new Stack<Guid>();
+        queue.Push(root);
+        while (queue.TryPop(out var id))
+            if (set.Add(id)) foreach (var child in all[id]) queue.Push(child.Id);
         return set;
     }
     public Library Subset(IEnumerable<Guid> selection, bool withParents = true)
     {
         var ids = selection.ToHashSet();
-        foreach (var e in Items.Where(i => i.Folder && ids.Contains(i.Id))) ids.UnionWith(Branch(e.Id));
-        if (withParents) foreach (var e in Items.Where(i => ids.Contains(i.Id)))
-            for (var p = Get(e.Parent); p != null; p = Get(p.Parent)) ids.Add(p.Id);
+        var byParent = Items.ToLookup(e => e.Parent);
+        var queue = new Queue<Guid>(ids);
+        while (queue.TryDequeue(out var id))
+            foreach (var child in byParent[id]) if (ids.Add(child.Id)) queue.Enqueue(child.Id);
+        if (withParents)
+        {
+            var lookup = Items.ToDictionary(e => e.Id);
+            foreach (var id in ids.ToArray())
+                for (var parent = lookup.GetValueOrDefault(id)?.Parent; parent.HasValue && ids.Add(parent.Value);)
+                    parent = lookup[parent.Value].Parent;
+        }
         return this with { Items = Items.Where(i => ids.Contains(i.Id)).Select(i => i.Parent is Guid p && !ids.Contains(p) ? i with { Parent = null } : i).ToList() };
     }
     public Library Put(params IEnumerable<Entry> entries)
@@ -92,7 +105,7 @@ public sealed record Library
     public Library Delete(IEnumerable<Guid> ids, bool keepChildren = false)
     {
         var set = ids.ToHashSet();
-        if (!keepChildren) foreach (var f in Items.Where(i => i.Folder && set.Contains(i.Id))) set.UnionWith(Branch(f.Id));
+        if (!keepChildren) foreach (var f in Items.Where(i => i.Folder && set.Contains(i.Id)).ToList()) set.UnionWith(Branch(f.Id));
         var next = Items.Where(i => !set.Contains(i.Id)).Select(i =>
         {
             var p = i.Parent;
@@ -105,6 +118,8 @@ public sealed record Library
     {
         if (Version != 1 || Items is null || Items.Count > 100000) throw new InvalidDataException("Недопустимая версия или размер библиотеки.");
         var ids = Items.ToDictionary(i => i.Id);
+        var validated = new HashSet<Guid>();
+        var checking = new HashSet<Guid>();
         foreach (var e in Items)
         {
             if (e.Id == Guid.Empty || e.Name == null || e.Text == null || e.Keys == null || e.Hotkey == null ||
@@ -112,21 +127,38 @@ public sealed record Library
                 e.Text.Length > 4_000_000 || e.Html?.Length > 8_000_000 || e.Rtf?.Length > 16_000_000 ||
                 !Enum.IsDefined(e.Trigger) || !Enum.IsDefined(e.Paste) || !Enum.IsDefined(e.Mode))
                 throw new InvalidDataException("Некорректная запись или превышен лимит длины.");
-            int depth = 0;
-            for (var p = e.Parent; p.HasValue;)
+            FieldSpec.Validate(e);
+            if (validated.Contains(e.Id)) continue;
+            checking.Clear();
+            for (var node = e; !validated.Contains(node.Id);)
             {
-                if (++depth > 32 || !ids.TryGetValue(p.Value, out var parent) || !parent.Folder)
-                    throw new InvalidDataException("Ошибка вложенности разделов.");
-                p = parent.Parent;
+                if (!checking.Add(node.Id)) throw new InvalidDataException("Папка не может содержать саму себя.");
+                if (node.Parent is not Guid parent) break;
+                if (!ids.TryGetValue(parent, out node!) || !node.Folder)
+                    throw new InvalidDataException("Родительская папка не найдена.");
             }
+            validated.UnionWith(checking);
         }
         return this;
+    }
+    public Library Move(Guid id, Guid? parent, Guid? sibling = null, bool after = false)
+    {
+        var item = Get(id) ?? throw new InvalidDataException("Элемент не найден.");
+        if (parent.HasValue && (Get(parent)?.Folder != true || item.Folder && Branch(id).Contains(parent.Value)))
+            throw new InvalidDataException("Нельзя переместить папку в себя или во вложенную папку.");
+        if (sibling == id) return this;
+        var list = Children(parent).Where(e => e.Id != id).ToList();
+        int slot = sibling.HasValue ? list.FindIndex(e => e.Id == sibling.Value) : list.Count;
+        if (slot < 0) throw new InvalidDataException("Место перемещения больше недоступно.");
+        list.Insert(slot + (sibling.HasValue && after ? 1 : 0),item with { Parent = parent, Modified = DateTime.UtcNow });
+        return Put(list.Select((e, n) => e.Order == n ? e : e with { Order = n })).Check();
     }
     public Library Merge(Library incoming, Func<Entry, Resolution> resolve)
     {
         var dest = Items.ToDictionary(e => e.Id);
         var keys = Items.SelectMany(e => e.Keys).ToHashSet(StringComparer.Ordinal);
-        var byParent = incoming.Items.ToLookup(e => e.Parent);
+        var byParent = incoming.Check().Items.ToLookup(e => e.Parent);
+        var pending = new Queue<(Guid?,Guid?)>();
         void Walk(Guid? oldParent, Guid? parent)
         {
             foreach (var raw in byParent[oldParent].OrderBy(i => i.Order))
@@ -140,7 +172,7 @@ public sealed record Library
                     if (action == Resolution.Cancel) throw new OperationCanceledException();
                     if (action == Resolution.Skip)
                     {
-                        if (duplicate?.Folder == true && e.Folder) Walk(raw.Id, duplicate.Id);
+                        if (duplicate?.Folder == true && e.Folder) pending.Enqueue((raw.Id, duplicate.Id));
                         continue;
                     }
                     if (action == Resolution.Copy) e = e.Duplicate(e.Order) with { Enabled = e.Folder || !conflict && e.Enabled };
@@ -153,10 +185,11 @@ public sealed record Library
                 }
                 dest[e.Id] = e;
                 keys.UnionWith(e.Keys);
-                if (e.Folder) Walk(raw.Id, e.Id);
+                if (e.Folder) pending.Enqueue((raw.Id, e.Id));
             }
         }
         Walk(null, null);
+        while (pending.TryDequeue(out var pair)) Walk(pair.Item1, pair.Item2);
         return (this with { Header = Header ?? incoming.Header, Items = dest.Values.ToList() }).Check();
     }
 }
@@ -171,7 +204,26 @@ public sealed class Catalog
         var item = Library.Items[index];
         return ById[id] = Library.Items[index] = item with { Uses = item.Uses + 1, LastUse = DateTime.UtcNow };
     }
-    readonly Dictionary<Guid, string> paths = new();
+    readonly Dictionary<Guid,Entry[]> children;
+    readonly Entry[] folders;
+    public Entry[] Children(Guid? id) => children.GetValueOrDefault(id ?? Guid.Empty, []);
+    public IEnumerable<(Entry Item, int Depth)> Outline(ISet<Guid>? expanded = null, bool onlyFolders = false, ISet<Guid>? filter = null)
+    {
+        var stack = new Stack<(Entry, int)>();
+        void Push(Guid? parent, int level)
+        {
+            var items = Children(parent);
+            for (int j=items.Length-1;j>=0;j--)
+                if ((!onlyFolders || items[j].Folder) && (filter == null || filter.Contains(items[j].Id)))
+                    stack.Push((items[j],level));
+        }
+        Push(null,0);
+        while (stack.TryPop(out var row))
+        {
+            yield return row;
+            if (row.Item1.Folder && (expanded == null || expanded.Contains(row.Item1.Id))) Push(row.Item1.Id,row.Item2+1);
+        }
+    }
     readonly HashSet<Guid> disabled = [];
     readonly Dictionary<Guid, Entry[]> menus = new();
     public Entry[] Menu(Guid folder) => menus.GetValueOrDefault(folder, []);
@@ -181,22 +233,42 @@ public sealed class Catalog
         ById = lib.Items.ToDictionary(i => i.Id);
         positions = new(lib.Items.Count);
         for (int i = 0; i < lib.Items.Count; i++) positions.Add(lib.Items[i].Id, i);
-        foreach (var e in lib.Items)
+        children = lib.Items.GroupBy(i => i.Parent ?? Guid.Empty)
+            .ToDictionary(g => g.Key,g => g.OrderBy(i => i.Order).ToArray());
+        var ordered = new List<Entry>();
+        foreach (var (e, _) in Outline())
         {
-            if (!e.Enabled || Parents(e).Any(p => !p.Enabled)) disabled.Add(e.Id);
-            if (e.Folder) paths[e.Id] = string.Join(" / ", Parents(e).Reverse().Append(e).Select(p => p.Title));
+            if (!e.Enabled || e.Parent.HasValue && disabled.Contains(e.Parent.Value)) disabled.Add(e.Id);
+            if (e.Folder) ordered.Add(e);
         }
-        foreach (var group in lib.Items.Where(i => !i.Folder && i.Parent.HasValue && Active(i)).GroupBy(i => i.Parent!.Value))
-            menus[group.Key] = group.OrderBy(i => i.Order).ToArray();
+        folders = ordered.ToArray();
+        for (int i = folders.Length - 1; i >= 0; --i)
+        {
+            var folder = folders[i];
+            if (!Active(folder)) continue;
+            menus[folder.Id] = Children(folder.Id).Where(e => Active(e) && (!e.Folder || Menu(e.Id).Length != 0)).ToArray();
+        }
     }
-    IEnumerable<Entry> Parents(Entry e) { while (e.Parent.HasValue) { e = ById[e.Parent.Value]; yield return e; } }
-    public IEnumerable<Entry> Folders => paths.Keys.Select(id => ById[id]);
-    public int FolderCount => paths.Count;
-    public string PathOf(Guid? id) => id.HasValue ? paths.GetValueOrDefault(id.Value, "") : "Без раздела";
+    public IEnumerable<Entry> Folders => folders;
+    public int FolderCount => folders.Length;
+    public IEnumerable<Guid> Ancestors(Guid? id)
+    {
+        while (id.HasValue && ById.TryGetValue(id.Value, out var item))
+        {
+            yield return item.Id;
+            id = item.Parent;
+        }
+    }
+    public string PathOf(Guid? id)
+    {
+        if (!id.HasValue) return "Без раздела";
+        var parts = Ancestors(id).Take(13).Select(g => ById[g].Title).ToArray();
+        return (parts.Length > 12 ? "… / " : "") + string.Join(" / ", parts.Take(12).Reverse());
+    }
     public bool Active(Entry e) => !disabled.Contains(e.Id);
     public IEnumerable<Entry> Search(string query) => Library.Items.Where(i => !i.Folder && (query.Length == 0 ||
         i.Title.Contains(query, StringComparison.OrdinalIgnoreCase) || i.Keys.Any(k => k.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
-        i.Text.Contains(query, StringComparison.OrdinalIgnoreCase) || PathOf(i.Parent).Contains(query, StringComparison.OrdinalIgnoreCase)));
+        i.DisplayText.Contains(query, StringComparison.OrdinalIgnoreCase) || PathOf(i.Parent).Contains(query, StringComparison.OrdinalIgnoreCase)));
     public IEnumerable<Entry> Conflicts(Entry e) => Library.Items.Where(i => i.Id != e.Id && Active(i) &&
         (e.Hotkey != "" && i.Hotkey.Equals(e.Hotkey, StringComparison.OrdinalIgnoreCase) ||
          e.Keys.Any(k => i.Keys.Any(j => k.StartsWith(j, StringComparison.Ordinal) || j.StartsWith(k, StringComparison.Ordinal)))));

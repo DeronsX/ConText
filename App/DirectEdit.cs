@@ -13,6 +13,29 @@ internal static class DirectEdit
     [DllImport("user32.dll", ExactSpelling = true)]
     static extern nint SendMessageTimeoutW(nint window, uint message, nint w, nint l,
         uint flags, uint timeout, out nuint result);
+    internal static bool? StillPresent(Native.Target t, Hit hit)
+    {
+        if (hit.Delete==0) return true;
+        var name=new StringBuilder(128);
+        if (GetClassName(t.Focus,name,name.Capacity)==0) return false;
+        string cls=name.ToString();
+        if (!cls.Equals("Edit",StringComparison.OrdinalIgnoreCase) &&
+            !cls.StartsWith("WindowsForms10.EDIT.",StringComparison.OrdinalIgnoreCase)) return null;
+        if (SendMessageTimeoutW(t.Focus,0xb0,0,0,0x23,160,out var sel)==0 ||
+            (sel >> 16)!=(sel&65535)) return false;
+        int end=(int)(sel & 65535);
+        if (hit.Expected is not string expected || end<expected.Length) return false;
+        var buffer=new char[end+1];
+        var pin=GCHandle.Alloc(buffer,GCHandleType.Pinned);
+        try
+        {
+            if (SendMessageTimeoutW(t.Focus,0xd,end+1,pin.AddrOfPinnedObject(),0x23,160,out var n)==0 || n!=(nuint)end) return false;
+            int offset=end-expected.Length;
+            return buffer.AsSpan(offset,expected.Length).SequenceEqual(expected) &&
+                (offset==0 || !Matcher.WordCharacter(buffer[offset-1])) && t.Same;
+        }
+        finally { pin.Free(); Array.Clear(buffer); }
+    }
     internal static bool? Replace(Native.Target target, Hit hit, string value, Func<bool> valid, Func<bool> claim)
     {
         var alias = hit.Section ?? hit.Item;

@@ -45,7 +45,7 @@ internal sealed class Engine : IDisposable
     public event Action<Entry>? Completed;
     public event Action<string>? Warning;
     public event Action? Disabled;
-    public Func<string, string[], string?> Prompt = null!;
+    internal string UserClipboard() => clip.UserText();
     public Action<Target> Quick = null!;
     public Action Toggle = null!;
 
@@ -176,7 +176,7 @@ internal sealed class Engine : IDisposable
         {
             if (!Fresh(stamp)) return;
             gate.Close(); matcher.Reset();
-            if (choice != null) Post(() => Insert(target, new(choice, parent.Delete, parent.Suffix) { Section = parent.Item }, stamp));
+            if (choice != null) Post(() => Insert(target, new(choice, parent.Delete, parent.Suffix) { Section = parent.Item, Alias = parent.Alias }, stamp));
         });
     }
     void ShowMenu(Target target, Hit hit, long stamp, long start)
@@ -187,7 +187,7 @@ internal sealed class Engine : IDisposable
         if (rows.Length == 0 || !target.Same || !Fresh(stamp) || target.Protected() ||
             !Allowed(target, out _)) { Finish(null); return; }
         menu ??= new SectionPopup { Finish = Finish };
-        menu.Open(target, rows);
+        menu.Open(target, rows, catalog.Menu);
         if (group != null && Lab.Active) Lab.Signal(owner, 2);
         TraceLog.Write("menu", group == null ? "cancel" : "open", since: start);
     }
@@ -348,6 +348,13 @@ internal sealed class Engine : IDisposable
     {
         try
         {
+            if (n == 0 && l != 0 && !suspended && w == 0x20a && gate.Open &&
+                menu?.ContainsPoint(new(Marshal.ReadInt32(l), Marshal.ReadInt32(l, 4))) == true)
+            {
+                int delta = Marshal.ReadInt32(l, 8) >> 16;
+                long stamp = Interlocked.Read(ref revision);
+                if (Post(() => { if (Fresh(stamp) && stamp == menuStamp) menu?.Wheel(delta); })) return 1;
+            }
             if (n == 0 && l != 0 && !suspended && w is 513 or 516 or 519 or 523)
             {
                 if (gate.Open)
@@ -438,18 +445,18 @@ internal sealed class Engine : IDisposable
         if (vk is 20 or 144) translator.Toggle(vk, down);
         if (!down && vk is 16 or 17 or 18 or 91 or 92 or >= 160 and <= 165)
             Interlocked.Exchange(ref release, null)?.TrySetResult();
-        if (gate.Open && down && (vk is 13 or 27 or 38 or 40 or 9) && !current.Same)
+        if (gate.Open && down && (vk is 13 or 27 or 37 or 39 or 38 or 40 or 9) && !current.Same)
         {
             Invalidate();
             if (vk == 13) { gate.BlockUntilUp(vk, extended); return true; }
         }
         // Printable dismissals pass through ProcessKey, which already checks focus and layout.
-        var cmd = gate.Handle(vk, down, extended);
+        var cmd = gate.Handle(vk, down, extended, deferCommit: true);
         if (cmd != Command.Pass)
         {
             if (cmd == Command.Consume) return true;
             // A printable key dismisses the menu but may complete a longer alias
-            // (e.g. aText section "промо" followed by the template digit "1").
+            // (e.g. folder "промо" followed by the template digit "1").
             if (cmd != Command.Dismiss) matcher.Reset();
             long stamp = Interlocked.Read(ref revision);
             Post(() =>
@@ -457,6 +464,8 @@ internal sealed class Engine : IDisposable
                 if (menuStamp != stamp) return;
                 if (!Fresh(stamp)) { Finish(null); return; }
                 if (cmd == Command.Commit) menu?.Commit();
+                else if (cmd == Command.Back) menu?.Back();
+                else if (cmd == Command.Forward) menu?.EnterFolder();
                 else if (cmd is Command.Previous or Command.Next) menu?.Move(cmd == Command.Next ? 1 : -1);
                 else Finish(null);
             });
@@ -589,6 +598,38 @@ internal sealed class Engine : IDisposable
         try { return await passwordCheck.WaitAsync(TimeSpan.FromMilliseconds(400)); }
         catch (TimeoutException) { TraceLog.Write("UIA", "timeout"); return false; }
     }
+    // Only after a manual prompt. Never query external text during ordinary
+    // typing. Providers with caret ranges can verify the exact suffix.
+    Task<bool>? rangeCheck;
+    async Task<bool> AtShortcut(Target target, Hit hit)
+    {
+        if (hit.Delete == 0) return target.Same;
+        if (DirectEdit.StillPresent(target,hit) is bool result) return result;
+        if (hit.Expected is not string key || rangeCheck is { IsCompleted:false }) return false;
+        rangeCheck = Task.Run(() =>
+        {
+            try
+            {
+                if (!target.Same) return false;
+                var field = AutomationElement.FocusedElement;
+                if (field == null || field.Current.IsPassword) return false;
+                if (!field.TryGetCurrentPattern(TextPattern.Pattern, out object raw)) return target.Same;
+                var ranges = ((TextPattern)raw).GetSelection();
+                if (ranges.Length==0) return target.Same;
+                if (ranges.Length!=1) return false;
+                var range = ranges[0];
+                const System.Windows.Automation.Text.TextPatternRangeEndpoint start = System.Windows.Automation.Text.TextPatternRangeEndpoint.Start;
+                if (range.CompareEndpoints(start,range,System.Windows.Automation.Text.TextPatternRangeEndpoint.End)!=0) return false;
+                range.MoveEndpointByUnit(start,System.Windows.Automation.Text.TextUnit.Character,-hit.Delete-1);
+                var actual=range.GetText(key.Length+3);
+                int offset=actual.Length-key.Length;
+                return actual.EndsWith(key,StringComparison.Ordinal) && (offset==0 || !Matcher.WordCharacter(actual[offset-1])) && target.Same;
+            }
+            catch (Exception) { return false; }
+        });
+        try { return await rangeCheck.WaitAsync(TimeSpan.FromMilliseconds(400)); }
+        catch (TimeoutException) { return false; }
+    }
     // Key-up wakes the dispatcher immediately. A timeout also covers a lost
     // key-up or a hotkey-only configuration without an installed hook.
     async Task<bool> WaitForRelease(long stamp)
@@ -676,7 +717,7 @@ internal sealed class Engine : IDisposable
             if (!Fresh(stamp.Value)) return;
             bool asked = false;
             if (dynamic && !Valid()) return;
-            var result = dynamic ? new Variables(catalog, (name, choices) =>
+            var result = dynamic ? FieldWindow.Resolve(null,catalog,e,UserClipboard,() =>
             {
                 if (tracked)
                 {
@@ -684,14 +725,21 @@ internal sealed class Engine : IDisposable
                     tracked = false;
                 }
                 asked = true;
-                return Prompt(name, choices);
-            }).Render(e) : new Rendered(e.Text, 0);
+            },target) : new Rendered(e.Text, 0);
             if (asked)
             {
-                if (disposed || suspended || !SetForegroundWindow(target.Hwnd)) return;
-                await Task.Delay(95);
+                if (disposed || suspended) return;
+                var active=GetForegroundWindow();
+                if (active!=0 && active!=target.Hwnd)
+                {
+                    GetWindowThreadProcessId(active,out uint pid);
+                    if (pid!=Environment.ProcessId) return;
+                }
+                if (!target.Same && !SetForegroundWindow(target.Hwnd)) return;
+                for (int i=0;i<20 && !target.Same;i++) await Task.Delay(10);
+                if (!target.Same) return;
                 stamp = Interlocked.Read(ref revision);
-                if (!await SafeField(target)) return;
+                if (!await SafeField(target) || !await AtShortcut(target,hit) || !Valid()) return;
             }
             if (Modifiers() && (!await WaitForRelease(stamp.Value) || !Valid())) return;
             string text = result.Text + hit.Suffix;
@@ -715,7 +763,7 @@ internal sealed class Engine : IDisposable
                 : (await Submit(text, left, Authorized)).Accepted;
             Complete(ok);
         }
-        catch (OperationCanceledException) { outcome = "cancelled"; }
+        catch (OperationCanceledException) { outcome = "cancelled"; if (!disposed && !target.Same && !suspended && Native.GetForegroundWindow()==0) SetForegroundWindow(target.Hwnd); }
         catch (Exception ex)
         {
             outcome = "failed";

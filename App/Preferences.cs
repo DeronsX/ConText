@@ -49,6 +49,8 @@ public sealed class Preferences
     public string View { get; set; } = "Все разделы";
     public string Sort { get; set; } = "Порядок";
     public string Format { get; set; } = "context";
+    public bool Classic { get; set; }
+    public HashSet<Guid> Expanded { get; set; } = [];
     public bool AllSearch { get; set; }
     public Paste Method { get; set; }
     public bool AnyLayout { get; set; }
@@ -67,7 +69,7 @@ public sealed class Preferences
     public static Preferences Read(string path)
     {
         var p = JsonSerializer.Deserialize<Preferences>(File.ReadAllBytes(path)) ?? throw new InvalidDataException();
-        if (p.Look?.Colors == null || p.Recent == null || p.Last == null || p.Scroll == null || p.View == null ||
+        if (p.Expanded == null || p.Look?.Colors == null || p.Recent == null || p.Last == null || p.Scroll == null || p.View == null ||
             p.Exclusions == null || p.SearchKey == null || p.PauseKey == null || p.Profiles == null || p.Games == null ||
             p.BackupFolder == null || !Enum.IsDefined(p.Trigger) || !Enum.IsDefined(p.Method)) throw new InvalidDataException();
         if (p.Look is { Motion: not null, Font: "Manrope", Size: 14, Weight: 500 })

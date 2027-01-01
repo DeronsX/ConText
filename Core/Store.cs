@@ -32,12 +32,25 @@ public sealed class Store : IDisposable
         CheckDb(db);
         using var version = Sql(db, "PRAGMA user_version");
         var n = (long)version.ExecuteScalar()!;
-        if (n > 1) throw new InvalidDataException("База создана в более новой версии.");
+        if (n > 2) throw new InvalidDataException("База создана в более новой версии.");
+        if (n == 1)
+        {
+            // Validate and back up the old profile before advancing the
+            // schema marker. The flat entry rows need no destructive rewrite.
+            Read(db);
+            Directory.CreateDirectory(BackupDir);
+            string dest = Path.Combine(BackupDir, "ConText-pre-1.4-" + Guid.NewGuid().ToString("N") + ".db");
+            using (var copy = Open(dest + ".partial")) { db.BackupDatabase(copy); CheckDb(copy); }
+            File.Move(dest + ".partial", dest);
+            using var tx = db.BeginTransaction();
+            using var change = Sql(db, "PRAGMA user_version=2;",tx);
+            change.ExecuteNonQuery(); tx.Commit();
+        }
         if (n == 0)
         {
             if (existing) Backup();
             using var tx = db.BeginTransaction();
-            using var migration = Sql(db, "CREATE TABLE entries(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE meta(header TEXT); PRAGMA user_version=1;", tx);
+            using var migration = Sql(db, "CREATE TABLE entries(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE meta(header TEXT); PRAGMA user_version=2;", tx);
             migration.ExecuteNonQuery(); tx.Commit();
         }
     }
@@ -91,14 +104,14 @@ public sealed class Store : IDisposable
         foreach (var gone in old.Keys) { key.Value = gone.ToString(); del.ExecuteNonQuery(); }
         tx.Commit();
     }
-    public string[] History() => Directory.Exists(BackupDir) ? Directory.GetFiles(BackupDir, "ConText-*.db").OrderDescending().ToArray() : [];
+    public string[] History() => Directory.Exists(BackupDir) ? Directory.GetFiles(BackupDir, "ConText-*.db").OrderByDescending(File.GetLastWriteTimeUtc).ToArray() : [];
     public string Backup()
     {
         Directory.CreateDirectory(BackupDir);
         var path = Path.Combine(BackupDir, $"ConText-{DateTime.UtcNow:yyyyMMdd-HHmmss-fffffff}.db");
         using (var copy = Open(path + ".partial")) { db.BackupDatabase(copy); CheckDb(copy); }
         File.Move(path + ".partial", path);
-        foreach (var p in History().Skip(Math.Clamp(Keep, 1, 500)))
+        foreach (var p in History().Where(f => !Path.GetFileName(f).StartsWith("ConText-pre-",StringComparison.Ordinal)).Skip(Math.Clamp(Keep, 1, 500)))
             if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(p), @"^ConText-\d{8}-\d{6}-\d{7}\.db$")) File.Delete(p);
         return path;
     }
@@ -109,7 +122,7 @@ public sealed class Store : IDisposable
         {
             CheckDb(source);
             using var v = Sql(source, "PRAGMA user_version");
-            if ((long)v.ExecuteScalar()! != 1) throw new InvalidDataException("Неверная версия копии.");
+            if ((long)v.ExecuteScalar()! is not (1 or 2)) throw new InvalidDataException("Неверная версия копии.");
             data = Read(source);
         }
         Backup(); Save(data);

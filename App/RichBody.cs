@@ -122,6 +122,11 @@ static class RichBody
         var b = new StringBuilder();
         void Write(TextElement e)
         {
+            if (e is InlineUIContainer { Tag: Guid id })
+            {
+                b.Append("<span>{{ct:").Append(id.ToString("N")).Append("}}</span>");
+                return;
+            }
             if (e is LineBreak) { b.Append("<br>"); return; }
             string tag = e switch
             {

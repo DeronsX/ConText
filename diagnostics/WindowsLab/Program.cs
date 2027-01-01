@@ -636,6 +636,14 @@ internal sealed class LabWindow : Form, IMessageFilter
                     Log($"typematic {test.Key} PASS");
                 }
                 await Task.Delay(250, token);
+                menu=false; chat.Clear(); SendKeysChecked("ZZN", token);
+                await WaitFor(() => menu && chat.TextLength == 3, token);
+                SendKeysChecked(new string([(char)Keys.Right,(char)Keys.Left]), token, extended:true);
+                SendKeysChecked("\r", token);
+                await Task.Delay(100, token);
+                SendKeysChecked("\r", token);
+                await WaitFor(() => chat.Text == "Nested", token);
+                Log("nested navigation PASS");
                 state.Text = "Проверка отклика";
                 Log($"base events={injected} expansions={replacements} choices={choices} EnterDown={downs} EnterUp={ups}");
             }

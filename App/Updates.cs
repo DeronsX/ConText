@@ -51,8 +51,8 @@ public partial class MainWindow
     }
     static string UpdateError(Exception ex) => ex switch
     {
-        UnauthorizedAccessException => "Проверьте доступ к DeronsX/ConText в GitHub CLI и права на запись в папку программы.",
-        HttpRequestException or OperationCanceledException => "GitHub недоступен. Проверьте соединение и повторите позже.",
+        UnauthorizedAccessException => "Проверьте доступ к репозиторию ConText и права записи в папку программы.",
+        HttpRequestException or OperationCanceledException => "Сервис обновлений недоступен. Проверьте соединение и повторите позже.",
         InvalidDataException or System.Text.Json.JsonException => "Пакет не прошёл проверку. Обновление отменено.",
         IOException => "Не удалось сохранить обновление. Проверьте место на диске и права записи.",
         _ => "Не удалось выполнить обновление. Повторите позже."
@@ -88,7 +88,7 @@ public partial class MainWindow
         w.ShowActivated = false;
         string? session = null;
         var message = Label($"ConText  {CurrentVersion}   →   {upgrade.Version}", "Muted");
-        var bar = new ProgressBar { Height = 5, Maximum = 100, Visibility = Visibility.Collapsed, Foreground = BrushOf("Lilac") };
+        var bar = new ProgressBar { Height = 5, Maximum = 100, Visibility = Visibility.Collapsed }.Ref(ForegroundProperty,"Lilac").Ref(BackgroundProperty,"Line");
         bool downloading = false, ready = false;
         var later = Btn("Позже", w.Close);
         var accept = Btn("Обновить", () => { }, "Primary");

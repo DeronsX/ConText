@@ -100,7 +100,7 @@ public partial class MainWindow : Window
         TraceLog.Write("storage", "loaded");
         nint hwnd = new WindowInteropHelper(this).EnsureHandle();
         source = HwndSource.FromHwnd(hwnd);
-        engine = new(hwnd) { Prompt = (name, choices) => Ask(null, name, "", choices), Quick = QuickFind, Toggle = () => Pause(!paused) };
+        engine = new(hwnd) { Quick = QuickFind, Toggle = () => Pause(!paused) };
         engine.Disabled += () => { if (!quitting) Pause(true); };
         engine.Completed += Used; engine.Warning += Notify;
         source.AddHook(Messages);
@@ -109,7 +109,7 @@ public partial class MainWindow : Window
         tray.MouseUp += (_, e) => { if (e.Button == Forms.MouseButtons.Right) TrayMenu(); };
         State.Click += (_, _) => Menu(State, (paused ? "Возобновить" : "Приостановить", () => Pause(!paused)), ("На 5 минут", () => Pause(true, 5)), ("На 15 минут", () => Pause(true, 15)), ("На 1 час", () => Pause(true, 60)));
         Settings.Content = IconText("settings");
-        First.Content = IconText("new", "Добавить шаблон"); FromAText.Content = IconText("in", "Импорт из aText", "OnAccent");
+        First.Content = IconText("new", "Добавить шаблон"); FromAText.Content = IconText("in", "Импорт библиотеки", "OnAccent");
         Import.ToolTip = "Импорт"; Export.ToolTip = "Экспорт";
         bool? compact = null, shortWindow = null;
         void FitHeader()
@@ -194,15 +194,36 @@ public partial class MainWindow : Window
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
     }
+    sealed class TrayColors : Forms.ProfessionalColorTable
+    {
+        static System.Drawing.Color Color(string key)
+        {
+            var c=((SolidColorBrush)BrushOf(key)).Color;
+            return System.Drawing.Color.FromArgb(c.R,c.G,c.B);
+        }
+        public override System.Drawing.Color ToolStripDropDownBackground => Color("Panel");
+        public override System.Drawing.Color MenuBorder => Color("Line");
+        public override System.Drawing.Color MenuItemBorder => Color("Selected");
+        public override System.Drawing.Color MenuItemSelected => Color("Selected");
+        public override System.Drawing.Color MenuItemSelectedGradientBegin => Color("Selected");
+        public override System.Drawing.Color MenuItemSelectedGradientEnd => Color("Selected");
+        public override System.Drawing.Color ImageMarginGradientBegin => Color("Panel");
+        public override System.Drawing.Color ImageMarginGradientMiddle => Color("Panel");
+        public override System.Drawing.Color ImageMarginGradientEnd => Color("Panel");
+    }
     void TrayMenu()
     {
         var last = Native.Current();
-        var menu = new Forms.ContextMenuStrip();
+        var ink=((SolidColorBrush)BrushOf("Ink")).Color;
+        var menu = new Forms.ContextMenuStrip { ShowImageMargin=false, Renderer=new Forms.ToolStripProfessionalRenderer(new TrayColors()),
+            ForeColor=System.Drawing.Color.FromArgb(ink.R,ink.G,ink.B) };
         void Add(string title, Action click) => menu.Items.Add(title, null, (_, _) => Dispatcher.InvokeAsync(click));
         Add("Открыть ConText", OpenMain); Add("Быстрый поиск", () => QuickFind(last));
         Add(paused ? "Возобновить" : "Приостановить", () => Pause(!paused));
         var sub = new Forms.ToolStripMenuItem("Приостановить на…");
         foreach (int n in new[] { 5, 15, 60 }) sub.DropDownItems.Add(n == 60 ? "1 час" : n + " минут", null, (_, _) => Pause(true, n));
+        sub.DropDown.Renderer=menu.Renderer;
+        sub.DropDown.ForeColor=menu.ForeColor;
         menu.Items.Add(sub);
         Add(p.Sounds ? "Отключить звуки" : "Включить звуки", () => { p.Sounds = !p.Sounds; sound.Load(p); SavePrefs(); });
         Add("Настройки", () => { OpenMain(); Options(); }); Add("Выход", () => Quit(true));
@@ -292,6 +313,6 @@ public partial class MainWindow : Window
     }
     void Guard(Action action)
     {
-        try { action(); } catch (OperationCanceledException) { } catch (Exception ex) { Notify("Ошибка · " + ex.GetType().Name); if (IsVisible) MessageBox.Show(this, ex.Message, "ConText", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        try { action(); } catch (OperationCanceledException) { } catch (Exception ex) { Notify("Ошибка · " + ex.GetType().Name); if (IsVisible) NoticeDialog(this,ex.Message); }
     }
 }

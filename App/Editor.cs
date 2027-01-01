@@ -16,7 +16,7 @@ public partial class MainWindow
         editing = src?.Id; dirty = false; saveAction = null; Edit.Content = null;
         Empty.Visibility = src == null ? Visibility.Visible : Visibility.Collapsed;
         if (src == null) return;
-        if (catalog.ById.ContainsKey(src.Id)) p.Last[p.View] = src.Id;
+        if (catalog.ById.ContainsKey(src.Id)) p.Last[CurrentView] = src.Id;
         var name = Box(src.Name); var keys = Box(string.Join(", ", src.Keys)); var hot = Box(src.Hotkey);
         var folders = Folders(src.Parent);
         foreach (var field in new[] { name, keys, hot }) field.SetResourceReference(StyleProperty, "Metadata");
@@ -40,13 +40,14 @@ public partial class MainWindow
         rich.SetResourceReference(BackgroundProperty, "Editor"); rich.SetResourceReference(ForegroundProperty, "Ink");
         try { rich.Document = RichBody.Load(src.Html, src.Text); } catch { rich.Document = RichBody.Load(null, src.Text); }
         bool changed = false;
+        var fields = new FieldEditor(this,rich,src,()=>dirty=changed=true);
         rich.TextChanged += (_, _) => dirty = changed = true;
         foreach (var box in new[] { name, keys, hot, separator }) box.TextChanged += (_, _) => dirty = true;
         foreach (var combo in new[] { folders, activation, method, mode }) combo.SelectionChanged += (_, _) => dirty = true;
         foreach (var c in new[] { enabled, favorite, keep, layout }) c.Click += (_, _) => dirty = true;
         var top = Stack(Pair(Field("Название", name), Field("Раздел", folders), 1.5),
             Pair(Field("Сокращения через запятую", keys), Field("Горячая клавиша", hot), 1.5),
-            Toolbar(rich).Gap(bottom: 5));
+            Toolbar(rich,fields).Gap(bottom: 5));
         var editor = new Border { Child = rich, CornerRadius = new(8), BorderThickness = new(1), Padding = new(2) }.Ref(Border.BorderBrushProperty, "Line").Ref(Border.BackgroundProperty, "Editor");
         Entry Draft()
         {
@@ -57,9 +58,10 @@ public partial class MainWindow
                 Parent = FolderId(folders),
                 Keys = keys.Text == string.Join(", ", src.Keys) ? src.Keys : keys.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray(),
                 Hotkey = hot.Text.Trim(),
-                Text = changed ? RichBody.Text(rich.Document) : src.Text,
+                Text = changed ? FieldEditor.TextWithIds(rich.Document) : src.Text,
+                Fields = changed ? fields.Used() : src.Fields,
                 Html = changed ? RichBody.Html(rich.Document) : src.Html,
-                Rtf = changed ? RichBody.Rtf(rich.Document) : src.Rtf,
+                Rtf = changed ? fields.Used().Length == 0 ? RichBody.Rtf(rich.Document) : null : src.Rtf,
                 BodyEdited = changed || src.BodyEdited,
                 Enabled = enabled.IsChecked == true,
                 Favorite = favorite.IsChecked == true,
@@ -84,7 +86,7 @@ public partial class MainWindow
                 if (!Commit(next, e.Id)) return false;
                 Notify("Шаблон сохранён"); return true;
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message); return false; }
+            catch (Exception ex) { NoticeDialog(this, ex.Message); return false; }
         };
         var commands = Wrap(Btn("Сохранить", () => saveAction?.Invoke(), "Primary"), Btn("Отменить", CancelEdit).Gap(8),
             Btn("Тестировать", () => Guard(() => Test(Draft()))).Gap(8));
@@ -121,7 +123,7 @@ public partial class MainWindow
         Edit.Content = Fill(null, footer, scroller);
         if (!catalog.ById.ContainsKey(src.Id)) Dispatcher.InvokeAsync(() => name.Focus(), DispatcherPriority.Loaded);
     }
-    WrapPanel Toolbar(RichTextBox box)
+    WrapPanel Toolbar(RichTextBox box,FieldEditor fields)
     {
         var tools = new WrapPanel { ItemHeight = 34 };
         StackPanel? group = null;
@@ -199,6 +201,7 @@ public partial class MainWindow
         AddTool("Tx", "Очистить форматирование", box.Selection.ClearAllProperties);
         Cmd("↶", "Отменить", ApplicationCommands.Undo); Cmd("↷", "Повторить", ApplicationCommands.Redo);
         AddTool("☺", "Эмодзи", () => Emoji(box)); AddTool("{x}", "Переменная", () => Variable(box));
+        AddTool("+", "Добавить поле", fields.Add);
         return tools;
     }
     static void PutText(RichTextBox b, string text) { b.Selection.Text = text; b.CaretPosition = b.Selection.End; b.Focus(); }
@@ -261,7 +264,7 @@ public partial class MainWindow
         var m = new Matcher(new Catalog(new Library().Put(item with { Enabled = true, Parent = null })));
         void Show(int count = 0, string suffix = "")
         {
-            var result = new Variables(catalog, (n, a) => Ask(w, n, "", a)).Render(item);
+            var result = FieldWindow.Resolve(w, catalog, item, engine.UserClipboard);
             if (result.Text.Length == 0) return;
             if (count > 0) input.CaretPosition.DeleteTextInRun(-count);
             if (item.Html != null && item.Mode != ContentMode.Plain && !Variables.Dynamic(item.Text))
@@ -311,6 +314,6 @@ public partial class MainWindow
         bool can = target.Valid && (target.Same || Native.SetForegroundWindow(target.Hwnd));
         await Task.Delay(90);
         if (can && target.Same && !paused) engine.Insert(target, new(picked, 0, ""));
-        else if (Decide(null, "Нет безопасного поля ввода", "Скопировать выбранный текст в буфер обмена?", "Копировать", "Отмена") == 0) Guard(() => Clipboard.SetText(picked.Text));
+        else if (Decide(null, "Нет безопасного поля ввода", "Скопировать выбранный текст в буфер обмена?", "Копировать", "Отмена") == 0) Guard(() => Clipboard.SetText(FieldWindow.Resolve(null,catalog,picked,engine.UserClipboard).Text));
     }
 }

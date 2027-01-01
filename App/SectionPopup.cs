@@ -7,10 +7,14 @@ namespace ConText;
 internal sealed class SectionPopup
 {
     [DllImport("user32.dll")] static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
-    readonly ListBox list = new() { DisplayMemberPath = nameof(Entry.Title), Focusable = false };
+    readonly ListBox list = new() { DisplayMemberPath = nameof(Entry.MenuTitle), Focusable = false };
     readonly HwndSource host;
     System.Drawing.Rectangle bounds;
     System.Drawing.Point pointer;
+    readonly Stack<(Entry[] Items, int Index)> history = new();
+    Func<Guid, Entry[]>? children;
+    Native.Target target;
+    int remainder;
     public Action<Entry?> Finish = null!;
     public bool ContainsPoint(System.Drawing.Point pt) => bounds.Contains(pt);
     public SectionPopup()
@@ -47,7 +51,7 @@ internal sealed class SectionPopup
         {
             if (ItemsControl.ContainerFromElement(list, a.OriginalSource as DependencyObject) is ListBoxItem row)
             {
-                a.Handled = true; Finish((Entry)row.Content);
+                a.Handled = true; list.SelectedItem = row.Content; Commit();
             }
         };
         host.RootVisual = shell;
@@ -65,11 +69,39 @@ internal sealed class SectionPopup
         list.Arrange(new Rect(0, 0, 350, 37));
         list.ItemsSource = null;
     }
-    public void Open(Native.Target target, Entry[] items)
+    public void Open(Native.Target anchor, Entry[] items, Func<Guid, Entry[]> nested)
     {
+        history.Clear(); target = anchor; children = nested;
+        ShowLevel(items, 0);
+    }
+    public void EnterFolder()
+    {
+        if (list.SelectedItem is Entry { Folder: true } parent && children?.Invoke(parent.Id) is { Length: > 0 } rows)
+        {
+            history.Push(((Entry[])list.ItemsSource, list.SelectedIndex));
+            ShowLevel(rows, 0);
+        }
+    }
+    public void Back()
+    {
+        if (history.TryPop(out var previous)) ShowLevel(previous.Items, previous.Index);
+    }
+    public void Wheel(int delta)
+    {
+        remainder += delta;
+        while (Math.Abs(remainder) >= 120)
+        {
+            int dir = Math.Sign(remainder);
+            remainder -= dir * 120;
+            if (list.SelectedIndex - dir >= 0 && list.SelectedIndex - dir < list.Items.Count) Move(-dir);
+        }
+    }
+    void ShowLevel(Entry[] items, int index)
+    {
+        remainder = 0;
         list.FontSize = Math.Clamp((double)Application.Current.FindResource("Size") - 2, 12, 14);
         pointer = System.Windows.Forms.Cursor.Position;
-        list.ItemsSource = items; list.SelectedIndex = 0; list.ScrollIntoView(items[0]);
+        list.ItemsSource = items; list.SelectedIndex = index; list.ScrollIntoView(items[index]);
         var pt = Native.Caret(target);
         var area = System.Windows.Forms.Screen.FromPoint(pt).WorkingArea;
         var scale = VisualTreeHelper.GetDpi(list).DpiScaleX;
@@ -83,7 +115,7 @@ internal sealed class SectionPopup
     }
     public void Hide()
     {
-        bounds = default;
+        bounds = default; history.Clear(); children = null; list.ItemsSource = null;
         SetWindowPos(host.Handle, 0, 0, 0, 0, 0, 0x97); // HIDEWINDOW | NOACTIVATE | NOZORDER | NOMOVE | NOSIZE
     }
     public void Close() => host.Dispose();
@@ -93,5 +125,9 @@ internal sealed class SectionPopup
         list.SelectedIndex = (list.SelectedIndex + delta + list.Items.Count) % list.Items.Count;
         list.ScrollIntoView(list.SelectedItem);
     }
-    public void Commit() => Finish(list.SelectedItem as Entry);
+    public void Commit()
+    {
+        if (list.SelectedItem is Entry { Folder: true }) EnterFolder();
+        else Finish(list.SelectedItem as Entry);
+    }
 }

@@ -6,6 +6,9 @@ namespace ConText.Core;
 
 public record Hit(Entry Item, int Delete, string Suffix, bool MayContinue = false)
 {
+    // Reference to a precompiled shortcut, including alternate layouts.
+    public string? Alias { get; init; }
+    public string? Expected => Alias == null ? null : Delete > StringInfo.ParseCombiningCharacters(Alias).Length ? Alias + Suffix : Alias;
     public Entry? Section { get; init; }
 }
 public sealed class Matcher
@@ -13,7 +16,7 @@ public sealed class Matcher
     sealed class Node
     {
         public Dictionary<char, Node>? Children;
-        public List<(Entry Item, int Delete)>? Matches;
+        public List<(Entry Item, int Delete, string Key)>? Matches;
     }
     readonly Node root = new(), forward = new();
     readonly char[] buffer = new char[258];
@@ -57,7 +60,7 @@ public sealed class Matcher
             if (!edges.TryGetValue(c, out var child)) edges[c] = child = new();
             at = child;
         }
-        (at.Matches ??= []).Add((e, StringInfo.ParseCombiningCharacters(key).Length));
+        (at.Matches ??= []).Add((e, StringInfo.ParseCombiningCharacters(key).Length, key));
     }
     public void Reset() { Array.Clear(buffer, 0, length); length = 0; atBoundary = true; }
     // A pause or layout switch discards the partial alias, but is not a space.
@@ -107,7 +110,7 @@ public sealed class Matcher
         {
             if (n.Children == null || !n.Children.TryGetValue(buffer[j], out n)) break;
             if (n.Matches == null || !StartsWord(j)) continue;
-            foreach (var (item, delete) in n.Matches)
+            foreach (var (item, delete, key) in n.Matches)
             {
                 bool ok = item.Trigger switch
                 {
@@ -120,7 +123,7 @@ public sealed class Matcher
                 };
                 if (!ok) continue;
                 string suffix = item.Keep && delimiter != null ? (delimiter == '\r' ? "\r\n" : delimiter.ToString()!) : "";
-                hit = new(item, delete, suffix, delimiter == null && CanGrow(j)); break;
+                hit = new(item, delete, suffix, delimiter == null && CanGrow(j)) { Alias=key }; break;
             }
         }
         return hit;
@@ -141,16 +144,16 @@ public sealed class Matcher
             buffer[length++] = c;
             hit = Find(null);
             if (hit == null && c == ' ' && pending is { MayContinue: true, Delete: < 256 } && !CanGrow(length - 1))
-                hit = new(pending.Item, pending.Delete + 1, " ");
+                hit = new(pending.Item, pending.Delete + 1, " ") { Alias=pending.Alias };
         }
         if (hit is { MayContinue: false } || char.IsControl(c)) Reset();
         return hit;
     }
 }
 public record Rendered(string Text, int Left);
-public sealed class Variables(Catalog catalog, Func<string, string[], string?> prompt)
+public sealed class Variables(Catalog catalog, Func<string, string[], string?> prompt, Func<FieldSpec,string>? resolve = null)
 {
-    static readonly Regex Field = new(@"\{\{(date|time|clip|cursor|field|list|var|if|include)(?::([^{}]*))?\}\}", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(150));
+    static readonly Regex Field = new(@"\{\{(date|time|clip|cursor|field|list|var|if|include|ct)(?::([^{}]*))?\}\}", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(150));
     readonly Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<Guid> chain = [];
     int cursor = -1;
@@ -181,6 +184,11 @@ public sealed class Variables(Catalog catalog, Func<string, string[], string?> p
             string name = parts[0], kind = m.Groups[1].Value;
             switch (kind)
             {
+                case "ct":
+                    if (Guid.TryParseExact(arg,"N", out var id) && e.Fields.FirstOrDefault(f => f.Id == id) is { } spec)
+                        Append(resolve?.Invoke(spec) ?? throw new InvalidDataException("Требуется заполнить поля."));
+                    else Append(m.Value);
+                    break;
                 case "date":
                 case "time":
                     if (arg.Length > 128) throw new InvalidDataException("Слишком длинный формат даты.");

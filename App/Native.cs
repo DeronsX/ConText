@@ -43,6 +43,15 @@ internal static class Native
     [DllImport(U, SetLastError = true)] static extern bool GetGUIThreadInfo(uint id, ref Gui g);
     [DllImport(U)] static extern bool ClientToScreen(nint h, ref System.Drawing.Point p);
     [DllImport(U)] static extern bool GetCursorPos(out System.Drawing.Point p);
+    [DllImport(U)] static extern bool SetWindowPos(nint h,nint after,int x,int y,int width,int height,uint flags);
+    [DllImport(U)] static extern bool GetWindowRect(nint h,out WindowBounds rect);
+    [StructLayout(LayoutKind.Sequential)] struct WindowBounds { public int Left,Top,Right,Bottom; }
+    internal static void Center(nint hwnd,System.Drawing.Rectangle area)
+    {
+        if (GetWindowRect(hwnd,out var r))
+            SetWindowPos(hwnd,0,area.Left+Math.Max(0,(area.Width-r.Right+r.Left)/2),
+                area.Top+Math.Max(0,(area.Height-r.Bottom+r.Top)/2),0,0,0x15);
+    }
     public static System.Drawing.Point Caret(Target t)
     {
         var g = new Gui { size = Marshal.SizeOf<Gui>() };

@@ -41,8 +41,16 @@ internal static class WindowsUpgrade
         UpdateFiles.Extract(zip, root, version, default);
         UpdateFiles.Extract(zip, source, version, default);
         Directory.CreateDirectory(Path.Combine(root, "config"));
-        File.WriteAllText(Path.Combine(root,"config","settings.json"),
-            """{"Hook":false,"Sounds":false,"SearchKey":"","PauseKey":"","BackupHours":0}""");
+        var folder = new Entry { Folder=true, Name="Раздел" };
+        var sub = new Entry { Folder=true, Parent=folder.Id, Name="Вложение" };
+        var field = new FieldSpec { Name="Поле ввода" };
+        var entry = new Entry { Parent=sub.Id, Name="Ответ", Text="Добрый день, "+field.Token+" ♡ "+field.Token, Fields=[field] };
+        string database = Path.Combine(root,"data","library.db");
+        string settings = Path.Combine(root,"config","settings.json");
+        using (var store = new Store(database,Path.Combine(root,"backups"))) store.Save(new Library().Put(folder,sub,entry));
+        Atomic.Json(settings,new ConText.Preferences { Classic=true, Expanded=[folder.Id,sub.Id], Last=new() { ["tree"]=entry.Id },
+            Hook=false,Sounds=false,SearchKey="",PauseKey="",BackupHours=0 });
+
         string marker = Path.Combine(root, "README.md");
         File.WriteAllText(marker,"before");
         string custom = Path.Combine(root,"config","user.txt");
@@ -62,6 +70,10 @@ internal static class WindowsUpgrade
         using var restarted = Process.GetProcessesByName("ConText").Single(p => !p.HasExited &&
             string.Equals(p.MainModule?.FileName,Path.Combine(root,"ConText.exe"),StringComparison.OrdinalIgnoreCase));
         CloseTestApp(restarted,root);
+        var prefs=ConText.Preferences.Read(settings);
+        using var updated=new Store(database,Path.Combine(root,"backups"));
+        check(prefs.Classic && prefs.Expanded.SetEquals([folder.Id,sub.Id]) && updated.Load().Get(entry.Id)?.Fields.Single().Id==field.Id,
+            "WPF tree and inline field profile survive update");
         check(File.ReadAllText(custom) == "user" && File.ReadAllText(marker) != "before" &&
             File.ReadAllText(Path.Combine(session,"backup","README.md")) == "before", "real restart preserves portable profile");
     }

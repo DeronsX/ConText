@@ -24,6 +24,7 @@ try
         return;
     }
     UpdateTests.Run(temp, Check).GetAwaiter().GetResult();
+    FeatureTests.Run(temp, Check);
     using (var store = new Store(db, temp))
     {
         Check(store.Load().Items.Count == 0, "empty first run");
@@ -269,7 +270,8 @@ void Storage()
     var huge = new Library();
     Guid? parent = null;
     for (int i = 0; i < 40; i++) { var f = new Entry { Folder = true, Parent = parent }; parent = f.Id; huge.Items.Add(f); }
-    Reject(() => huge.Check(), "excessive depth");
+    Check(new Catalog(huge).Outline().Last().Depth==39,"uncapped native depth");
+    Reject(() => AText.Export(huge), "depth warning for limited export");
     var matcher = new Matcher(new Catalog(new Library().Put(g, one, two, child)));
     Hit? groupHit = null;
     foreach (char c in "x-mail") groupHit = matcher.Feed(c);

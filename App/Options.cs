@@ -9,13 +9,14 @@ public partial class MainWindow
     void Options()
     {
         if (!Leave()) return;
+        bool original = Painted;
         var cfg = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(p))!;
         var w = Dialog(this, "Настройки ConText", 875, 650); w.MinWidth = 710; w.MinHeight = 475;
         var tabs = new ListBox { Width = 223, ItemsSource = new[] { "Общие", "Подстановка текста", "Горячие клавиши", "Звуки", "Внешний вид", "Исключения приложений", "Импорт и экспорт", "Резервное копирование", "Диагностика", "О приложении" } };
         var panel = new StackPanel();
         bool saved = false;
         void Add(params FrameworkElement[] controls) { foreach (var el in controls) panel.Children.Add(el); }
-        void Safe(Action act) { try { act(); } catch (Exception ex) { MessageBox.Show(w, ex.Message, "ConText"); } }
+        void Safe(Action act) { try { act(); } catch (Exception ex) { NoticeDialog(w, ex.Message, "ConText"); } }
         TextBox Input(string current, Action<string> set, bool multiline = false)
         {
             var t = Box(current); if (multiline) { t.Height = 92; t.AcceptsReturn = true; t.VerticalScrollBarVisibility = ScrollBarVisibility.Auto; t.VerticalContentAlignment = VerticalAlignment.Top; }
@@ -33,7 +34,7 @@ public partial class MainWindow
             FileDialog d = write ? new SaveFileDialog() : new OpenFileDialog(); d.Filter = filter; if (dir != null) d.InitialDirectory = dir;
             return d.ShowDialog(w) == true ? d.FileName : null;
         }
-        void UpdateLook() { Theme(cfg.Look); }
+        void UpdateLook() { ShowBrand(); Theme(cfg.Look); }
         void Draw()
         {
             panel.Children.Clear(); Add(Heading((string)tabs.SelectedItem));
@@ -62,7 +63,14 @@ public partial class MainWindow
                     Btn("Прослушать", () => Safe(() => { sound.Load(cfg); sound.Play(); }), "Primary")); break;
                 case 4:
                     var l = cfg.Look; string[] modes = ["Тёмная", "Светлая", "Системная"];
-                    Add(Pair(Field("Тема", Combo(modes, l.Mode, v => { l.Mode = v; l.Colors.Clear(); UpdateLook(); Draw(); })),
+                    var themes = Combo(modes, l.Mode, v => {
+                        Painted=false; l.Mode=v;
+                        l.Colors = l.Colors.Where(k => k.Key is "Accent" or "Bright" or "Lilac" or "OnAccent").ToDictionary();
+                        UpdateLook(); Draw();
+                    });
+                    if (Painted) themes.SelectedIndex=-1;
+                    Add(Field("Вид интерфейса", Combo(["Стандартный", "Классический"], cfg.Classic ? "Классический" : "Стандартный", v => cfg.Classic = v == "Классический")),
+                    Pair(Field("Тема", themes),
                     Field("Шрифт", Combo(new[] { "Inter", "Manrope" }.Concat(Fonts.SystemFontFamilies.Select(f => f.Source).Order()).Distinct(), l.Font, s => { l.Font = s; UpdateLook(); }))),
                     Pair(Num("Размер", l.Size, 11, 19, v => { l.Size = v; UpdateLook(); }), Num("Насыщенность", l.Weight, 300, 800, v => { l.Weight = (int)v; UpdateLook(); }, 100)),
                     Pair(Num("Скругление", l.Radius, 0, 20, v => { l.Radius = v; UpdateLook(); }), Num("Плотность", l.Density, .6, 1.5, v => { l.Density = v; UpdateLook(); }, .1)));
@@ -80,16 +88,16 @@ public partial class MainWindow
                         {
                             var look = JsonSerializer.Deserialize<Look>(File.ReadAllText(f))!;
                             if (look.Colors == null || look.Font == null) throw new InvalidDataException();
-                            cfg.Look = look; UpdateLook(); Draw();
+                            Painted=false; cfg.Look = look; UpdateLook(); Draw();
                         }
                     })), Btn("Сохранить тему", () => Safe(() => { if (ChooseFile("Тема JSON|*.json", true, Paths.FileIn("themes")) is string f) Atomic.Json(f, l); })).Gap(8),
-                    Btn("Сброс", () => { cfg.Look = new(); UpdateLook(); Draw(); }).Gap(8))); break;
+                    Btn("Сброс", () => { Painted=false; cfg.Look = new(); UpdateLook(); Draw(); }).Gap(8))); break;
                 case 5:
                     Add(Field("Имена процессов или пути к EXE, по одному в строке", Input(cfg.Exclusions, v => cfg.Exclusions = v, true)),
                     Field("Игры · пауза, пока игра на переднем плане", Input(cfg.Games, v => cfg.Games = v, true)),
-                    Field("Профили вставки · notepad.exe=Unicode или winword.exe=Clipboard", Input(cfg.Profiles, v => cfg.Profiles = v, true))); break;
+                    Field("Профили вставки · пример.exe=Unicode или редактор.exe=Clipboard", Input(cfg.Profiles, v => cfg.Profiles = v, true))); break;
                 case 6:
-                    Add(Field("Формат экспорта", Combo(extensions, cfg.Format, v => cfg.Format = v)), Wrap(
+                    Add(Field("Формат экспорта", Combo(exportLabels, cfg.Format == extensions[1] ? exportLabels[1] : cfg.Format, v => cfg.Format = extensions[Array.IndexOf(exportLabels, v)])), Wrap(
                         Btn("Импорт настроек", () => Safe(() =>
                         {
                             if (ChooseFile("Настройки JSON|*.json") is string path)
@@ -106,7 +114,7 @@ public partial class MainWindow
                     Wrap(Btn("Выбрать папку", () =>
                     {
                         var d = new OpenFolderDialog(); if (d.ShowDialog(w) != true) return;
-                        if (Paths.Portable && !d.FolderName.StartsWith(Paths.Root, StringComparison.OrdinalIgnoreCase)) { MessageBox.Show(w, "Выберите папку внутри ConText Portable."); return; }
+                        if (Paths.Portable && !d.FolderName.StartsWith(Paths.Root, StringComparison.OrdinalIgnoreCase)) { NoticeDialog(w, "Выберите папку внутри ConText Portable."); return; }
                         cfg.BackupFolder = Paths.Portable ? Path.GetRelativePath(Paths.Root, d.FolderName) : d.FolderName; Draw();
                     }), Btn("Создать копию", () => Safe(() => { FlushUsage(); db.Backup(); Draw(); })).Gap(8)).Gap(top: 8, bottom: 10), history,
                     Btn("Восстановить выбранную копию", () => Safe(() =>
@@ -121,7 +129,7 @@ public partial class MainWindow
                     using (var process = Process.GetCurrentProcess())
                     {
                         Add(Label($"Рабочий набор  {process.WorkingSet64 / 1048576d:F1} МиБ\nЗаписей в базе  {Lib.Items.Count}\n.NET  {Environment.Version}\n\nПапка данных\n{Paths.Root}"),
-                        Btn("Проверить библиотеку", () => Safe(() => { db.Load().Check(); MessageBox.Show(w, "Структура библиотеки корректна."); })).Gap(top: 16));
+                        Btn("Проверить библиотеку", () => Safe(() => { db.Load().Check(); NoticeDialog(w, "Структура библиотеки корректна."); })).Gap(top: 16));
                     }
                     break;
                 case 9:
@@ -135,7 +143,7 @@ public partial class MainWindow
         tabs.SelectionChanged += (_, _) => Draw(); tabs.SelectedIndex = 0;
         var ok = Btn("Сохранить", () => Safe(() =>
         {
-            if (new[] { cfg.SearchKey, cfg.PauseKey }.Any(k => k != "" && !Engine.TryKey(k, out _, out _))) { MessageBox.Show(w, "Проверьте горячие клавиши."); return; }
+            if (new[] { cfg.SearchKey, cfg.PauseKey }.Any(k => k != "" && !Engine.TryKey(k, out _, out _))) { NoticeDialog(w, "Проверьте горячие клавиши."); return; }
             if (!Lab.Active && p.AutoStart != cfg.AutoStart)
             {
                 using var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
@@ -146,6 +154,6 @@ public partial class MainWindow
         }), "Primary");
         var body = new DockPanel(); body.Children.Add(tabs); body.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }.Gap(18, 3));
         w.Content = Fill(null, Line(ok, Btn("Отмена", w.Close).Gap(8)).Gap(240, 12), body).Gap(16, 18, 18, 16); w.ShowDialog();
-        if (!saved) { Theme(p.Look); sound.Load(p); }
+        if (!saved) { Painted=original; ShowBrand(); Theme(p.Look); sound.Load(p); }
     }
 }

@@ -17,8 +17,24 @@
     <Setter Property="SnapsToDevicePixels" Value="True"/>
   </Style>
   <Style TargetType="ToolTip" BasedOn="{StaticResource ListText}"><Setter Property="FontFamily" Value="{DynamicResource Face}"/><Setter Property="Background" Value="{DynamicResource Panel}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="Padding" Value="8,5"/></Style>
-  <Style TargetType="ContextMenu" BasedOn="{StaticResource ListText}"><Setter Property="FontFamily" Value="{DynamicResource Face}"/><Setter Property="FontSize" Value="{DynamicResource Size}"/></Style>
-  <Style TargetType="MenuItem" BasedOn="{StaticResource ListText}"><Setter Property="FontFamily" Value="{DynamicResource Face}"/></Style>
+  <Style TargetType="ContextMenu" BasedOn="{StaticResource ListText}">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+    <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="4">
+     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"><ItemsPresenter/></ScrollViewer>
+    </Border>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="MenuItem" BasedOn="{StaticResource ListText}">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+    <Border Name="tile" CornerRadius="5" Background="Transparent" Padding="11,6"><ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="tile" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".46"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style TargetType="Window" x:Key="Frame">
     <Setter Property="Background" Value="{DynamicResource Bg}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
@@ -243,6 +259,18 @@
       <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Selected}"/></Trigger></ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="CompactRow" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+   <Setter Property="Padding" Value="7,2"/>
+  </Style>
+  <DataTemplate x:Key="TreeRow">
+    <DockPanel Opacity="{Binding Alpha}" Margin="{Binding Indent}" MinHeight="24" TextElement.FontFamily="{DynamicResource TemplateFace}" TextElement.FontWeight="SemiBold">
+     <Grid Width="20" Height="22" Background="Transparent" Tag="fold" VerticalAlignment="Center">
+      <Path Stroke="{DynamicResource Muted}" StrokeThickness="1.7" StrokeLineJoin="Round" Data="M1,1 L6,6 1,11" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding Branch}" IsHitTestVisible="False" RenderTransformOrigin=".5,.5"><Path.RenderTransform><RotateTransform Angle="{Binding Angle}"/></Path.RenderTransform></Path>
+     </Grid>
+     <TextBlock DockPanel.Dock="Right" Margin="7,0,1,0" Text="{Binding Badge}" Foreground="{DynamicResource Lilac}" FontSize="{DynamicResource DetailSize}" VerticalAlignment="Center" MaxWidth="106" TextTrimming="CharacterEllipsis" Visibility="{Binding HasKey}"/>
+     <TextBlock Padding="1,2" Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Title}"/>
+    </DockPanel>
+  </DataTemplate>
   <DataTemplate x:Key="Row">
     <DockPanel Opacity="{Binding Alpha}" MinHeight="30" TextElement.FontFamily="{DynamicResource TemplateFace}" TextElement.FontWeight="SemiBold">
      <Border DockPanel.Dock="Right" CornerRadius="7" Background="{DynamicResource Bg}" VerticalAlignment="Center" Padding="9,1" MinHeight="28" Margin="9,0,0,0" Visibility="{Binding HasKey}">

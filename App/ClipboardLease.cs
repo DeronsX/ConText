@@ -63,6 +63,19 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
     // A recipient can show the replacement before the dispatcher runs again.
     volatile bool published;
     internal bool Published => published;
+    // Called only for an explicitly configured Clipboard field. Never read a
+    // transient template or interpret pasted text as template syntax.
+    internal string UserText()
+    {
+        if (published && GetClipboardOwner()==owner)
+        {
+            if (saved==null || !saved.TryGetValue(13,out var bytes)) return "";
+            var text=Encoding.Unicode.GetString(bytes);
+            int end=text.IndexOf('\0');
+            return end>=0 ? text[..end] : text;
+        }
+        return Clipboard.ContainsText() ? Clipboard.GetText() : "";
+    }
     internal async Task<bool> ReturnUserCopy(Func<bool> valid)
     {
         var observed = current;

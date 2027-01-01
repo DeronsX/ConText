@@ -16,7 +16,7 @@ public static class AText
         if (file.Length > Limit) throw new InvalidDataException("Файл превышает 64 МиБ.");
         if (span.StartsWith(Encoding.UTF8.Preamble)) span = span[3..];
         int end = span.IndexOf((byte)0);
-        if (end <= 0 || end > 65536 || !span[(end + 1)..].StartsWith(Magic)) throw new InvalidDataException("Не найден заголовок aText или блок LZ4.");
+        if (end <= 0 || end > 65536 || !span[(end + 1)..].StartsWith(Magic)) throw new InvalidDataException("Не найден заголовок библиотеки или блок LZ4.");
         var header = JsonNode.Parse(span[..end])!.AsObject();
         int offset = file.Length - span.Length + end + 1;
         using var input = new MemoryStream(file, offset, file.Length - offset, false);
@@ -26,7 +26,7 @@ public static class AText
         int n;
         while ((n = stream.Read(buf)) > 0)
         {
-            if (data.Length + n > Limit) throw new InvalidDataException("Размер данных aText превышает 64 МиБ.");
+            if (data.Length + n > Limit) throw new InvalidDataException("Размер данных библиотеки превышает 64 МиБ.");
             data.Write(buf, 0, n);
         }
         return (header, JsonNode.Parse(data.GetBuffer().AsSpan(0, (int)data.Length), null, Options)!.AsArray(), (int)data.Length);
@@ -72,6 +72,12 @@ public static class AText
     }
     public static byte[] Export(Library lib)
     {
+        if (lib.Items.Any(e => e.Folder && e.Keys.Length>1))
+            throw new InvalidDataException("Для этого формата у папки допустимо одно сокращение. Выберите .context или JSON.");
+        if (lib.Items.Any(e => e.Fields.Length != 0))
+            throw new InvalidDataException("Формат не поддерживает заполняемые поля. Выберите .context или JSON.");
+        if (new Catalog(lib).Outline().Any(r => r.Depth > 32))
+            throw new InvalidDataException("Слишком много уровней для этого формата. Выберите .context или JSON.");
         var header = lib.Header is null ? new JsonObject { ["0"] = Guid.NewGuid().ToString(), ["1"] = true } : JsonNode.Parse(lib.Header)!.AsObject();
         var groups = lib.Check().Items.ToLookup(i => i.Parent);
         JsonArray Visit(Guid? parent)

@@ -10,7 +10,7 @@ static class Ui
     // Agency FB is an optional Windows font. Resolve absent glyphs per script
     // in bundled typefaces with real regular and semibold weights.
     public static readonly FontFamily TemplateFace = new(new Uri("pack://application:,,,/"),
-        "Agency FB, ./Assets/#Manrope, Segoe UI, Segoe UI Emoji, ./Assets/#Noto Emoji");
+        "Agency FB, ./Assets/#Manrope, ./Assets/#ConText UI, Segoe UI, Segoe UI Symbol, Segoe UI Emoji, ./Assets/#Noto Emoji");
     static readonly Lazy<GlyphTypeface> EmojiFont = new(() => new GlyphTypeface(new Uri("pack://application:,,,/Assets/NotoEmoji.ttf")));
     public static void EmojiGlyph(Button b, string value)
     {
@@ -29,15 +29,19 @@ static class Ui
         catch (Exception) { /* Standard text fallback remains available. */ }
     }
     public static readonly string[] Names = "Bg Deep Panel Field Accent Bright Lilac Selected Editor Ink Muted Line Live OnAccent Gold".Split();
-    static readonly string[] Dark = "15141C 100E19 201E29 292635 9067F3 7142DE C7B2FF 3F335C 191720 F1EFF9 BAB6CA 40394F 6BCFA2 FFFFFF FFCE45".Split();
+    static readonly string[] Dark = "000000 000000 101010 191919 9067F3 7142DE C7B2FF 242424 101010 FFFFFF B5B5B5 292929 6BCFA2 FFFFFF FFCE45".Split();
     static readonly string[] Light = "F5F3FA F1EFF8 FFFFFF EDE9F5 7952DD 6436CB 6741AC E8DDFB FAF9FD 242131 645E76 DCD5E8 1A9F73 FFFFFF B67B04".Split();
     public static ResourceDictionary R => Application.Current.Resources;
     public static Color ColorOf(string value) => (Color)ColorConverter.ConvertFromString(value);
     public static Brush BrushOf(string key) => (Brush)R[key];
+    internal static bool Painted { get; set; }
     public static void Theme(Look l)
     {
+        if (Painted) l = new Look { Font=l.Font, Size=l.Size, Weight=l.Weight, Radius=l.Radius, Density=l.Density,
+            Colors=new() { ["Accent"]="#557986", ["Bright"]="#354854", ["Lilac"]="#D8F3FF", ["Selected"]="#24323A", ["Deep"]="#091116" } };
         bool system = l.Mode == "Системная" && (int?)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 0) == 1;
         bool light = l.Mode == "Светлая" || system;
+        foreach (Window window in Application.Current.Windows) Caption(window, !light);
         static void SetBrush(string key, Brush brush)
         {
             brush.Freeze();
@@ -108,6 +112,16 @@ static class Ui
         if (bottom != null) { DockPanel.SetDock(bottom, Dock.Bottom); dock.Children.Add(bottom); }
         dock.Children.Add(middle); return dock;
     }
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+    static void Caption(Window window, bool dark)
+    {
+        if (window.WindowStyle == WindowStyle.None) return;
+        int on = dark ? 1 : 0;
+        var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (handle != 0 && OperatingSystem.IsWindowsVersionAtLeast(10,0,19041))
+            DwmSetWindowAttribute(handle,20,ref on,4);
+    }
     public static Window Dialog(Window? owner, string title, double width = 445, double height = 0)
     {
         var w = new Window
@@ -123,6 +137,7 @@ static class Ui
         if (owner?.IsVisible == true) { w.Owner = owner; w.WindowStartupLocation = WindowStartupLocation.CenterOwner; }
         if (height != 0) w.Height = height;
         w.SetResourceReference(FrameworkElement.StyleProperty, "Frame");
+        w.SourceInitialized += (_, _) => Caption(w, ((SolidColorBrush)BrushOf("Bg")).Color.R < 128);
         w.PreviewKeyDown += (_, a) => { if (a.Key == Key.Escape && !a.Handled) { a.Handled = true; w.Close(); } };
         return w;
     }
@@ -136,12 +151,15 @@ static class Ui
         w.Content = Stack(Heading(title), c, Line(ok, Btn("Отмена", w.Close).Gap(8)).Gap(top: 14)).Gap(20, 20, 20, 20);
         w.ContentRendered += (_, _) => { c.Focus(); if (c is TextBox t) t.SelectAll(); }; w.ShowDialog(); return answer;
     }
+    public static void NoticeDialog(Window? owner, string message, string title="ConText") =>
+        Decide(owner,title,message,"Закрыть");
     public static int Decide(Window? owner, string title, string message, params string[] options)
     {
         var w = Dialog(owner, title, 525); int choice = -1;
         var buttons = new WrapPanel();
         for (int i = 0; i < options.Length; i++) { int j = i; buttons.Children.Add(Btn(options[i], () => { choice = j; w.Close(); }, j == 0 ? "Primary" : null).Gap(0, 8, 8)); }
-        w.Content = Stack(Heading(title), Label(message, "Muted").Gap(bottom: 10), buttons).Gap(22, 22, 22, 22);
+        w.Content = Stack(Heading(title), new ScrollViewer { Content=Label(message,"Muted"), MaxHeight=w.MaxHeight*.55,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled }.Gap(bottom:10), buttons).Gap(22,22,22,22);
         w.ShowDialog(); return choice;
     }
     public static string? PickColor(string hex)

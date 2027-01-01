@@ -9,7 +9,7 @@ namespace ConText.Core;
 public static class Exchange
 {
     static string Ext(string path) => Path.GetExtension(path).ToLowerInvariant();
-    static readonly string[] columns = ["Id", "Parent", "Folder", "Order", "Name", "Keys", "Hotkey", "Text", "Enabled", "Favorite"];
+    static readonly string[] columns = ["Id", "Parent", "Folder", "Order", "Name", "Keys", "Hotkey", "Text", "Enabled", "Favorite", "Fields"];
     public static void Write(string path, Library data)
     {
         data.Check();
@@ -26,7 +26,7 @@ public static class Exchange
         var sb = new StringBuilder();
         void Row(params string[] cells) => sb.AppendLine(string.Join(separator, cells.Select(v => "\"" + v.Replace("\"", "\"\"") + "\"")));
         Row(columns);
-        foreach (var e in data.Items) Row(e.Id.ToString(), e.Parent?.ToString() ?? "", e.Folder.ToString(), e.Order.ToString(), e.Name, JsonSerializer.Serialize(e.Keys), e.Hotkey, e.Text, e.Enabled.ToString(), e.Favorite.ToString());
+        foreach (var e in data.Items) Row(e.Id.ToString(), e.Parent?.ToString() ?? "", e.Folder.ToString(), e.Order.ToString(), e.Name, JsonSerializer.Serialize(e.Keys), e.Hotkey, e.Text, e.Enabled.ToString(), e.Favorite.ToString(),JsonSerializer.Serialize(e.Fields));
         Atomic.Write(path, [.. Encoding.UTF8.Preamble, .. Encoding.UTF8.GetBytes(sb.ToString())]);
     }
     public static Library Read(string path)
@@ -52,10 +52,10 @@ public static class Exchange
             var a = parser.ReadFields()!;
             if (n++ == 0)
             {
-                if (a.SequenceEqual(columns)) { full = true; continue; }
+                if (a.SequenceEqual(columns) || a.SequenceEqual(columns[..^1])) { full = true; continue; }
                 if (a[0] is "Название" or "Name") continue;
             }
-            if (full && a.Length == columns.Length) lib.Items.Add(new Entry
+            if (full && a.Length is 10 or 11) lib.Items.Add(new Entry
             {
                 Id = Guid.Parse(a[0]),
                 Parent = a[1] == "" ? null : Guid.Parse(a[1]),
@@ -66,7 +66,8 @@ public static class Exchange
                 Hotkey = a[6],
                 Text = a[7],
                 Enabled = bool.Parse(a[8]),
-                Favorite = bool.Parse(a[9])
+                Favorite = bool.Parse(a[9]),
+                Fields = a.Length == 11 ? JsonSerializer.Deserialize<FieldSpec[]>(a[10])! : []
             });
             else if (!full && a.Length == 3) lib.Items.Add(new Entry { Name = a[0], Keys = a[1].Split(';', StringSplitOptions.RemoveEmptyEntries), Text = a[2], Order = n });
             else throw new InvalidDataException("Нужны столбцы Название, Сокращение, Текст.");

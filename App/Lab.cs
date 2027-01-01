@@ -41,7 +41,13 @@ internal static class Lab
     internal static Library Samples()
     {
         var group = new Entry { Folder = true, Name = "Lab", Keys = ["zzg"], AnyLayout = true };
-        var lib = new Library().Put(group,
+        var root = new Entry { Folder=true, Name="Раздел", Keys=["zzn"], AnyLayout=true };
+        var sub = new Entry { Folder=true, Name="Подраздел", Parent=root.Id };
+        var input = new FieldSpec { Name="Поле", Required=true, Default="Тест" };
+        var lib = new Library().Put(group,root,sub,
+            new Entry { Parent=sub.Id, Text="Nested" },
+            new Entry { Parent=sub.Id, Name="Ввод", Order=1, Text=input.Token+" "+input.Token, Fields=[input] },
+            new Entry { Keys=["zzf"], AnyLayout=true, Text=input.Token+" "+input.Token, Fields=[input] },
             new Entry { Parent = group.Id, Name = "Подтверждение заявки", Text = "One" },
             new Entry { Parent = group.Id, Name = "Время доставки", Text = "Two", Order = 1 },
             new Entry { Name = "Быстрый ответ", Keys = ["zzx"], Text = "OK", AnyLayout = true },

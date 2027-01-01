@@ -8,7 +8,14 @@
  <Grid Background="{DynamicResource Deep}">
   <Grid.RowDefinitions><RowDefinition x:Name="TitleRow" Height="66"/><RowDefinition x:Name="ToolsRow" Height="74"/><RowDefinition/><RowDefinition x:Name="StatusRow" Height="46"/></Grid.RowDefinitions>
   <Grid Background="{DynamicResource Header}" MouseLeftButtonDown="DragTitle" ClipToBounds="True">
-   <StackPanel Orientation="Horizontal" Margin="30,0,0,0">
+   <Viewbox Name="PaintMark" Visibility="Collapsed" Width="177" Height="51" HorizontalAlignment="Left" Margin="30,0,0,0">
+    <Canvas Width="187" Height="51" AutomationProperties.Name="CUMTEXT">
+     <Path Stroke="White" StrokeThickness="6.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+       Data="M21,12 C17,3 4,8 4,18 C4,31 17,32 21,25 M30,8 V21 Q30,30 38,30 Q46,30 46,21 V8 M56,30 V8 L66,23 76,8 V30 M85,8 H103 M94,8 V30 M126,8 H111 V30 H126 M111,19 H123 M135,8 L152,30 M152,8 L135,30 M162,8 H181 M171.5,8 V30"/>
+     <Path Fill="White" Data="M6,28 Q11,31 10,39 C9,46 15,46 14,39 Q13,32 18,30 Z M34,32 Q39,32 38,36 C37,41 42,41 41,36 Q40,32 43,31 Z M72.5,29 C77,34 72,40 76,40 C80,40 76,34 79.5,29 Z M90.5,29 C94,33 90,47 94,47 C99,47 94,34 97.5,29 Z M112,31 Q117,32 116,37 C115,42 120,42 119,37 Q118,32 124,31 Z M149,31 C153,33 150,43 154,43 C157,43 153,33 155,29 Z M168,30 Q171,32 170,35 C169,40 174,40 173,35 Q172,32 175,30 Z"/>
+    </Canvas>
+   </Viewbox>
+   <StackPanel x:Name="Brand" Orientation="Horizontal" Margin="30,0,0,0">
     <Viewbox Width="74" Height="43" Margin="0,0,-3,-3">
      <Path Fill="{DynamicResource Ink}" Data="F1 M 35,15 C46,5 42,2 34,6 C19,12 3,31 9,36 C15,41 36,27 45,19 L48,21 C37,31 14,49 4,39 C-6,28 18,5 34,1 C48,-3 50,7 40,17 Q36,21 35,15 Z M42,18 C48,11 56,15 53,21 Q58,22 63,17 C68,14 68,19 66,21 C81,9 83,14 76,23 Q70,32 88,20 L89,23 C77,35 65,32 70,24 L74,19 Q68,22 61,30 C58,33 54,31 56,28 L59,23 Q55,25 51,24 C44,36 32,32 36,24 Q38,20 42,18 Z M45,21 Q38,30 43,28 L48,23 Z M47,18 Q52,23 50,18 Z"/>
     </Viewbox>
@@ -31,12 +38,17 @@
   </Grid>
   <Grid x:Name="LibraryTools" Grid.Row="1" Margin="30,14,30,15">
    <Grid.ColumnDefinitions><ColumnDefinition Width="29*"/><ColumnDefinition Width="35*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <Button x:Name="Sections" Margin="0,0,12,0" HorizontalContentAlignment="Stretch">
+   <Button x:Name="NewFolder" Margin="0,0,12,0" Visibility="Collapsed"/>
+   <DockPanel x:Name="StandardNav" Margin="0,0,12,0">
+    <Button Name="FolderTree" Width="35" ToolTip="Дерево папок" Padding="4" Margin="0,0,6,0">
+     <Path DockPanel.Dock="Left" Stroke="{DynamicResource Ink}" StrokeThickness="1.5" Data="M2,4 L8,4 10,6 19,6 Q21,6 21,8 L21,17 Q21,19 19,19 H4 Q2,19 2,17 Z M2,10 H21"  VerticalAlignment="Center"/>
+    </Button>
+   <Button x:Name="Sections" Padding="9,4" HorizontalContentAlignment="Stretch">
     <DockPanel><Path DockPanel.Dock="Right" Stroke="{DynamicResource Ink}" Data="M0,0 L5,5 10,0" StrokeThickness="1.6" VerticalAlignment="Center"/>
-     <Path DockPanel.Dock="Left" Stroke="{DynamicResource Ink}" StrokeThickness="1.5" Data="M2,4 L8,4 10,6 19,6 Q21,6 21,8 L21,17 Q21,19 19,19 H4 Q2,19 2,17 Z M2,10 H21" Margin="0,0,10,0" VerticalAlignment="Center"/>
      <TextBlock x:Name="SectionName" FontWeight="{DynamicResource Weight}" Text="Все разделы" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
    </Button>
+   </DockPanel>
    <Grid Grid.Column="1" Margin="0,0,18,0">
     <TextBox x:Name="Search" Padding="44,0,65,0" Background="{DynamicResource Bg}"/>
     <TextBlock Name="Placeholder" Text="Поиск шаблонов…" IsHitTestVisible="False" TextTrimming="CharacterEllipsis" Margin="46,0,67,0" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
@@ -70,7 +82,7 @@
        </Viewbox>
       </Grid>
       <TextBlock Name="WelcomeTitle" FontSize="20" TextAlignment="Center" FontWeight="Bold" Text="Здесь пока нет шаблонов" Margin="0,4,0,14"/>
-      <TextBlock Name="WelcomeText" TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Text="Импортируйте готовую библиотеку&#10;из aText или создайте первый шаблон." LineHeight="23" Margin="0,0,0,23"/>
+      <TextBlock Name="WelcomeText" TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Text="Импортируйте готовую библиотеку&#10;или создайте первый шаблон." LineHeight="23" Margin="0,0,0,23"/>
       <Button Name="FromAText" Style="{StaticResource Primary}" Width="218" Height="41" Margin="0,0,0,11"/>
       <Button Name="First" Width="218" Height="41"/>
      </StackPanel>

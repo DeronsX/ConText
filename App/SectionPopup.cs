@@ -107,7 +107,13 @@ internal sealed class SectionPopup
     {
         ResetScroll();
         list.FontSize = Math.Clamp((double)Application.Current.FindResource("Size") - 2, 12, 14);
-        list.ItemsSource = items; list.SelectedIndex = index; list.ScrollIntoView(items[index]);
+        // The same folder can open many times between library changes. Reuse
+        // its recycled containers, but always restore the requested selection.
+        if (!ReferenceEquals(list.ItemsSource,items)) list.ItemsSource = items;
+        list.SelectedIndex = index;
+        viewer ??= Child<ScrollViewer>(list);
+        if (index!=0) list.ScrollIntoView(items[index]);
+        else if (viewer?.VerticalOffset>0) viewer.ScrollToTop();
         var area = (position==MenuPosition.Center ? System.Windows.Forms.Screen.FromHandle(target.Hwnd)
             : System.Windows.Forms.Screen.FromPoint(anchorPoint)).WorkingArea;
         var scale = VisualTreeHelper.GetDpi(list).DpiScaleX;
@@ -119,9 +125,10 @@ internal sealed class SectionPopup
         int x=bounds.X, y=bounds.Y;
         if (!SetWindowPos(host.Handle, -1, x, y, width, h, 0x50)) Finish(null); // SHOWWINDOW | NOACTIVATE
     }
-    public void Hide()
+    public void Hide(bool clearRows=false)
     {
-        Volatile.Write(ref visibleBounds,null); ResetScroll(); history.Clear(); children = null; list.ItemsSource = null;
+        Volatile.Write(ref visibleBounds,null); ResetScroll(); history.Clear(); children = null;
+        if (clearRows) list.ItemsSource = null;
         SetWindowPos(host.Handle, 0, 0, 0, 0, 0, 0x97); // HIDEWINDOW | NOACTIVATE | NOZORDER | NOMOVE | NOSIZE
     }
     public void Close() => host.Dispose();

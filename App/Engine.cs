@@ -223,7 +223,7 @@ internal sealed class Engine : IDisposable
         long version = Interlocked.Increment(ref configuration);
         suspended = true;
         Interlocked.Increment(ref revision);
-        group = null; menu?.Hide();
+        group = null; menu?.Hide(clearRows:true);
         if (changed) prepared=null;
         var index=active && !Lab.PassThrough ? prepared ??= new Matcher(data) : null;
         if (faulted == 0)

@@ -1,8 +1,8 @@
 ﻿Unicode true
 Target amd64-unicode
 RequestExecutionLevel user
-Name "ConText 2.1.0"
-OutFile "..\out\ConText-2.1.0-Setup.exe"
+Name "ConText 2.1.1"
+OutFile "..\out\ConText-2.1.1-Setup.exe"
 Icon "..\App\Assets\ConText.ico"
 UninstallIcon "..\App\Assets\ConText.ico"
 SetCompressor /SOLID lzma
@@ -10,10 +10,10 @@ SetCompressorDictSize 32
 CRCCheck force
 SilentInstall silent
 SilentUnInstall silent
-VIProductVersion 2.1.0.0
+VIProductVersion 2.1.1.0
 VIAddVersionKey "ProductName" "ConText"
-VIAddVersionKey "FileDescription" "Установка ConText 2.1.0 x64"
-VIAddVersionKey "FileVersion" "2.1.0"
+VIAddVersionKey "FileDescription" "Установка ConText 2.1.1 x64"
+VIAddVersionKey "FileVersion" "2.1.1"
 VIAddVersionKey "LegalCopyright" "ConText"
 LoadLanguageFile "${NSISDIR}\Contrib\Language files\Russian.nlf"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\ConText"
@@ -41,7 +41,7 @@ Section
   SetOutPath "$INSTDIR"
   WriteRegStr HKCU "Software\ConText" "Path" "$INSTDIR"
   WriteRegStr HKCU "${ARP}" "DisplayName" "ConText"
-  WriteRegStr HKCU "${ARP}" "DisplayVersion" "2.1.0"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "2.1.1"
   WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\ConText.exe"
   WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${ARP}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'

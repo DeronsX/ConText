@@ -34,6 +34,7 @@ public partial class MainWindow
     Entry[] Selection() => Rows.SelectedItems.Cast<RowView>().Select(i => i.Item).Where(e=>!e.Folder).ToArray();
     void BindLibrary()
     {
+        BindReorder();
         BindTree();
         New.Click += (_, _) => Add(); First.Click += (_, _) => Add();
         FromAText.Click += (_, _) => ImportPath(null, true);
@@ -75,15 +76,6 @@ public partial class MainWindow
         };
         PreviewDragOver += (_, a) => { if (a.Data.GetDataPresent(DataFormats.FileDrop)) { a.Effects = DragDropEffects.Copy; a.Handled = true; } };
         PreviewDrop += (_, a) => { if (a.Data.GetData(DataFormats.FileDrop) is string[] paths) { a.Handled = true; foreach (var path in paths) ImportPath(path); } };
-        Point start = default; Entry? dragging = null;
-        Rows.PreviewMouseLeftButtonDown += (_, a) => { start = a.GetPosition(Rows); dragging = ((ItemsControl.ContainerFromElement(Rows, a.OriginalSource as DependencyObject) as ListBoxItem)?.Content as RowView)?.Item; };
-        Rows.MouseMove += (_, a) =>
-        {
-            if (dragging != null && a.LeftButton == MouseButtonState.Pressed && (a.GetPosition(Rows) - start).Length > 8)
-            {
-                var source = dragging; dragging = null; DragDrop.DoDragDrop(Rows, source, DragDropEffects.Move);
-            }
-        };
         Rows.Drop += (_, a) =>
         {
             if (a.Data.GetData(typeof(Entry)) is not Entry s) return;

@@ -9,18 +9,18 @@ try
     var lib = Exchange.Read(args[0]).Check();
     if (ext[1] == ".atext")
     {
-        if (lib.Items.Any(x => !x.Folder && x.BodyEdited && x.Fields.Length > 0 ||
-                x.Source == null && Variables.Dynamic(x.Text))) return 3;
-        var bytes = AText.Export(lib);
+        var portable = lib with { Items = lib.Items.Select(PortableFields.Encode).ToList() };
+        var bytes = AText.Export(portable);
         var test = AText.Import(bytes);
         var after = test.Items.ToDictionary(x => x.Id);
         if (after.Count != lib.Items.Count || lib.Items.Any(x => !after.TryGetValue(x.Id, out var y) ||
             x.Parent != y.Parent || x.Folder != y.Folder || x.Name != y.Name ||
-            !x.Keys.SequenceEqual(y.Keys) || x.Text != y.Text || x.Fields.Length != y.Fields.Length)) return 3;
+            !x.Keys.SequenceEqual(y.Keys) || !PortableFields.SameBody(x, y))) return 3;
         using var file = new FileStream(args[1], FileMode.CreateNew, FileAccess.Write);
         file.Write(bytes);
     }
     else Exchange.Write(args[1], lib);
     return 0;
 }
+catch (NotSupportedException) { return 3; }
 catch (Exception) { return 1; }

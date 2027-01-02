@@ -1,5 +1,5 @@
 import Cocoa
-import Carbon.HIToolbox
+import Carbon
 
 struct Cancelled: Error {}
 

@@ -1,6 +1,6 @@
 import Cocoa
 import SwiftUI
-import Carbon.HIToolbox
+import Carbon
 
 final class Options: ObservableObject {
     @Published var index = 0

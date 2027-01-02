@@ -86,7 +86,8 @@ func selfTest(_ store: Store) throws {
     try fieldsLibrary.write(source)
     try Archive.convert(source, to: export)
     let fieldsBack = try Archive.read(export)
-    try check(fieldsBack.entries.first?.fields.count == 2, "field export")
+    try check(fieldsBack.entries.first?.fields.count == 2 &&
+              fieldsBack.entries.first?.displayText == "‹Имя› ‹Ответ› ‹Имя›", "field export")
     print("PASS archive field mapping and repeat use")
     let word = Snippet.new("Приветствие", key: "здр", text: "Привет!")
     var space = Snippet.new("По пробелу", key: "VPN", text: "Сеть")
@@ -125,6 +126,7 @@ func selfTest(_ store: Store) throws {
     try check(pb.string(forType: .string) == "old", "restore")
     try check(lease.publish("template"), "publish")
     pb.clearContents(); pb.setString("user", forType: .string)
+    try check(!lease.ownsPayload, "newer copy detected before sending")
     lease.restore()
     try check(pb.string(forType: .string) == "user", "newer copy")
 }

@@ -17,9 +17,20 @@ struct Snippet: Identifiable {
     var fields: [Object] { raw["Fields"] as? [Object] ?? [] }
     var trigger: Int { raw["Trigger"] as? Int ?? 0 }
     var order: Int { raw["Order"] as? Int ?? 0 }
+    var displayText: String {
+        guard !fields.isEmpty else { return text }
+        var result = text
+        for spec in fields {
+            guard let id = spec["Id"] as? String else { continue }
+            let token = "{{ct:" + id.replacingOccurrences(of: "-", with: "") + "}}"
+            let name = spec["Name"] as? String ?? "Поле"
+            result = result.replacingOccurrences(of: token, with: "‹" + name + "›", options: .caseInsensitive)
+        }
+        return result
+    }
     var title: String {
         if !name.isEmpty { return name }
-        if let line = text.split(whereSeparator: \.isNewline).first {
+        if let line = displayText.split(whereSeparator: \.isNewline).first {
             return String(line.prefix(160))
         }
         return keys.first ?? "Без названия"

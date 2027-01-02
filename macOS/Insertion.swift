@@ -109,6 +109,7 @@ final class PasteboardLease {
         timer = Timer.scheduledTimer(withTimeInterval: 0.38, repeats: false) { [weak self] _ in self?.restore() }
         return true
     }
+    var ownsPayload: Bool { old != nil && stamp == pb.changeCount }
     func restore() {
         timer?.invalidate()
         defer { old = nil; stamp = -1 }
@@ -185,9 +186,10 @@ func insertText(_ text: String, removing: String, left: Int, target: Destination
     }
     for _ in removing { guard key(51) else { return } }
     let published = lease.publish(text)
-    defer { if published && events.isEmpty { lease.restore() } }
+    var submitted = false
+    defer { if published && !submitted { lease.restore() } }
     if published {
-        guard key(9, flags: .maskCommand) else { lease.restore(); return }
+        guard key(9, flags: .maskCommand) else { return }
     } else {
         guard text.utf16.count <= 8000, !text.contains(where: { $0.isNewline || $0 == "\t" }) else { return }
         for ch in text {
@@ -196,6 +198,7 @@ func insertText(_ text: String, removing: String, left: Int, target: Destination
         }
     }
     for _ in 0..<left { guard key(123) else { return } }
-    guard target.valid else { if published { lease.restore() }; return }
+    guard target.valid, !published || lease.ownsPayload else { return }
+    submitted = true
     for event in events { event.postToPid(target.pid) }
 }

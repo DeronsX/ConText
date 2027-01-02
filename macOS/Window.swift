@@ -148,6 +148,9 @@ struct Editor: View {
         guard keys.count <= 256, keys.allSatisfy({ $0.utf16.count <= 256 }), bodyText.utf16.count <= 4000000 else {
             message = "Слишком длинный текст или сокращение."; return
         }
+        if let parent, store.library.descendants(item.id).contains(parent) {
+            message = "Проверьте родительский раздел."; return
+        }
         s.raw["Parent"] = parent
         s.raw["Name"] = clean
         s.raw["Keys"] = keys
@@ -176,7 +179,8 @@ struct Editor: View {
             TextField("Сокращения через запятую", text: $aliases)
             Picker("Раздел", selection: $parent) {
                 Text("Без раздела").tag(String?.none)
-                ForEach(store.folders.filter { !store.library.descendants(item.id).contains($0.id) }) { f in
+                let blocked = store.library.descendants(item.id)
+                ForEach(store.folders.filter { !blocked.contains($0.id) }) { f in
                     Text(f.title).tag(Optional(f.id))
                 }
             }
@@ -287,7 +291,7 @@ struct MainView: View {
                 Text(s.keys.joined(separator: "   ")).foregroundStyle(accent).font(.headline)
                 Divider()
                 ScrollView {
-                    Text(s.text).textSelection(.enabled).font(.system(size: 16)).lineSpacing(5)
+                    Text(s.displayText).textSelection(.enabled).font(.system(size: 16)).lineSpacing(5)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack {

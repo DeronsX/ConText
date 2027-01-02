@@ -109,6 +109,7 @@ final class Expansion {
         guard !asking, event.getIntegerValueField(.eventSourceUserData) != eventTag else { return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyUp { return held.remove(code) != nil }
+        if type == .keyDown, held.contains(code), code != 125, code != 126 { return true }
         if type == .flagsChanged { return false }
         if type != .keyDown {
             if let menu, menu.frame.contains(NSEvent.mouseLocation) { return false }
@@ -119,6 +120,9 @@ final class Expansion {
             reset(); return false
         }
         if pid != lastPID { reset(); lastPID = pid }
+        if menu == nil && event.getIntegerValueField(.keyboardEventAutorepeat) != 0 {
+            reset(); return false
+        }
         if menu != nil {
             switch code {
             case 125, 126:

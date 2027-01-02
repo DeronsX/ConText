@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>ConText</string>
+<key>CFBundleIdentifier</key><string>com.deronsx.ConText</string>
+<key>CFBundleDisplayName</key><string>ConText</string>
+<key>CFBundleName</key><string>ConText</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>ConText.icns</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSHumanReadableCopyright</key><string>ConText by Derons</string>
+<key>NSAccessibilityUsageDescription</key><string>Подстановка сокращений в других приложениях по вашему запросу.</string>
+<key>NSInputMonitoringUsageDescription</key><string>Распознавание ваших сокращений во время ввода.</string>
+</dict></plist>

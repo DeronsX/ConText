@@ -1,0 +1,36 @@
+name: ConText macOS
+on:
+  push:
+    branches: [macos/1.0]
+    tags: ['macos-v*']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build universal application and verify the installed copy
+        run: bash macOS/build.sh
+      - name: Publish macOS separately from the Windows update feed
+        if: github.ref == 'refs/tags/macos-v1.0.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          shasum -a 256 -c SHA256SUMS-macOS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --latest=false \
+            --title "ConText 1.0 для macOS" --notes-file ../macOS/README.md ConText-1.0.0-macOS.dmg SHA256SUMS-macOS.txt
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.tag_name=="macos-v1.0.0") | .assets[] | [.name,.digest] | @tsv' > checks.tsv
+          for item in ConText-1.0.0-macOS.dmg SHA256SUMS-macOS.txt; do
+            grep -Fx "$item"$'\t'"sha256:$(shasum -a 256 "$item" | cut -d ' ' -f1)" checks.tsv
+          done
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false

@@ -25,6 +25,11 @@ internal static class FeatureTests
         var moved=lib.Move(other.Id,sub.Id,leaf.Id);
         check(moved.Children(sub.Id).First().Id==other.Id && moved.Move(other.Id,sub.Id,leaf.Id,true).Children(sub.Id).Last().Id==other.Id,"drop before and after");
         check(lib.Move(sub.Id,null).Get(leaf.Id)!.Parent==sub.Id && lib.Get(sub.Id)!.Parent==root.Id,"move branch to root");
+        var down=lib.Move(sub.Id,root.Id,other.Id,true);
+        check(new Catalog(down).Outline().Select(r=>r.Item.Id).SequenceEqual([root.Id,other.Id,sub.Id,leaf.Id]) &&
+            new Catalog(down).Menu(root.Id).First().Id==other.Id,"reorder folder down keeps descendants and menu order");
+        check(down.Move(sub.Id,root.Id,other.Id).Children(root.Id).First().Id==sub.Id &&
+            down.Move(other.Id,root.Id,sub.Id,true).Children(root.Id).Last().Id==other.Id,"reorder folder up and template down");
         Reject(()=>lib.Move(root.Id,sub.Id),"reject cyclic move");
         Reject(()=>lib.Move(root.Id,root.Id),"reject self drop");
         Reject(()=>lib.Move(other.Id,leaf.Id),"reject invalid container");

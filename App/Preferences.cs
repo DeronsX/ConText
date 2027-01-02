@@ -28,7 +28,6 @@ public sealed class Preferences
     public Look Look { get; set; } = new();
     public bool StartHidden { get; set; }
     public bool AutoStart { get; set; }
-    public bool ToTray { get; set; } = true;
     public bool Hook { get; set; } = true;
     public bool Sounds { get; set; } = true;
     public int PrefixDelay { get; set; } = 120;

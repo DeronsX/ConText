@@ -43,9 +43,9 @@ public partial class MainWindow
             {
                 case 0:
                     Add(Check("Запускать при входе в Windows", cfg.AutoStart, b => cfg.AutoStart = b),
-                    Check("Запускать в трее", cfg.StartHidden, b => cfg.StartHidden = b), Check("Сворачивать в трей", cfg.ToTray, b => cfg.ToTray = b),
+                    Check("Запускать в трее", cfg.StartHidden, b => cfg.StartHidden = b),
                     Check("Поиск сразу во всех разделах", cfg.AllSearch, b => cfg.AllSearch = b),
-                    Label("Закрытие окна оставляет ConText в трее. Для полного завершения выберите «Выход».", "Muted").Gap(top: 12)); break;
+                    Label("При сворачивании ConText остаётся на панели задач. Крестик скрывает окно в трей. Чтобы закрыть программу, выберите «Выход» в меню трея.", "Muted").Gap(top: 12)); break;
                 case 1:
                     Add(Check("Распознавать сокращения во всех приложениях", cfg.Hook, b => cfg.Hook = b),
                     Field("Способ вставки", Combo(methods, methods[(int)cfg.Method], v => cfg.Method = (Paste)Array.IndexOf(methods, v))),

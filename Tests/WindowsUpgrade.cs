@@ -11,6 +11,28 @@ internal static class WindowsUpgrade
     static extern bool GetExitCodeProcess(Microsoft.Win32.SafeHandles.SafeProcessHandle process, out uint code);
     [DllImport("user32.dll", ExactSpelling=true)]
     static extern bool PostMessageW(nint hwnd, uint msg, nint w, nint l);
+    [DllImport("user32.dll",ExactSpelling=true)]
+    static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll",ExactSpelling=true)]
+    static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll",ExactSpelling=true)]
+    static extern nint SendMessageTimeoutW(nint hwnd,uint msg,nint w,nint l,uint flags,uint timeout,out nuint result);
+
+    static void TestWindow(nint hwnd,Action<bool,string> check)
+    {
+        // Run the system commands through the real WPF window and wait for
+        // its handlers to finish before testing WS_VISIBLE and minimized state.
+        bool Send(uint message,nint command) =>
+            SendMessageTimeoutW(hwnd,message,command,0,2,10000,out _)!=0;
+        for (int i=0;i<3;i++)
+        {
+            check(Send(0x0112,0xF020) && IsIconic(hwnd) && IsWindowVisible(hwnd),
+                "minimize keeps window on taskbar");
+            check(Send(0x0112,0xF120) && !IsIconic(hwnd) && IsWindowVisible(hwnd),
+                "taskbar restores same window");
+        }
+        check(Send(0x0010,0) && !IsWindowVisible(hwnd),"close hides main window in tray");
+    }
     static Process Start(string dir, params string[] args)
     {
         var psi = new ProcessStartInfo(Path.Combine(dir,"ConText.exe"))
@@ -18,7 +40,7 @@ internal static class WindowsUpgrade
         foreach (var arg in args) psi.ArgumentList.Add(arg);
         return Process.Start(psi) ?? throw new IOException();
     }
-    static void CloseTestApp(Process p, string dir)
+    static void CloseTestApp(Process p, string dir, Action<bool,string>? checkWindow=null)
     {
         if (!string.Equals(p.MainModule!.FileName, Path.Combine(dir,"ConText.exe"), StringComparison.OrdinalIgnoreCase))
             throw new IOException("Unexpected test process");
@@ -28,7 +50,9 @@ internal static class WindowsUpgrade
         // A process discovered by PID was launched by the worker, not this
         // test. Keep its handle open until we've checked the exit status.
         var handle = p.SafeHandle;
-        if (!PostMessageW(p.MainWindowHandle, 0x0016, 1, 0) || !p.WaitForExit(20000) ||
+        var hwnd = p.MainWindowHandle;
+        if (checkWindow!=null) TestWindow(hwnd,checkWindow);
+        if (!PostMessageW(hwnd, 0x0016, 1, 0) || !p.WaitForExit(20000) ||
             !GetExitCodeProcess(handle, out uint code) || code != 0)
             throw new IOException("Test shutdown failed");
     }
@@ -52,6 +76,10 @@ internal static class WindowsUpgrade
             MenuPosition=MenuPosition.Mouse,Themes=new() { ["Утро"]=new ConText.Look {Mode="Светлая",Size=17} },
             Hook=false,Sounds=false,SearchKey="",PauseKey="",BackupHours=0 });
 
+        // An existing profile may still contain the retired minimize-to-tray option.
+        var prior = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settings))!.AsObject();
+        prior["ToTray"] = true;
+        File.WriteAllText(settings,prior.ToJsonString());
         string marker = Path.Combine(root, "README.md");
         File.WriteAllText(marker,"before");
         string custom = Path.Combine(root,"config","user.txt");
@@ -65,7 +93,7 @@ internal static class WindowsUpgrade
         check(ready.WaitOne(30000) && !worker.HasExited,"worker handshake");
         using var second = Start(source, args);
         check(second.WaitForExit(15000) && second.ExitCode == 2, "second update refused");
-        CloseTestApp(parent,root);
+        CloseTestApp(parent,root,check);
         check(worker.WaitForExit(90000) && worker.ExitCode == 0 && File.Exists(Path.Combine(session,"complete")),
             "worker replaced files and restarted WPF");
         using var restarted = Process.GetProcessesByName("ConText").Single(p => !p.HasExited &&

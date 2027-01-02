@@ -6,8 +6,9 @@ namespace ConText;
 
 public partial class MainWindow
 {
-    internal static readonly string DisplayVersion = typeof(MainWindow).Assembly.GetName().Version!.ToString(2);
-    static readonly string CurrentVersion = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+    static readonly Version BuildVersion = typeof(MainWindow).Assembly.GetName().Version!;
+    internal static readonly string DisplayVersion = BuildVersion.ToString(BuildVersion.Build==0 ? 2 : 3);
+    static readonly string CurrentVersion = BuildVersion.ToString(3);
     static Brush AuthorBrush() { var b = BrushOf("Muted").Clone(); b.Opacity = .64; return b; }
     Window? updateOffer;
     CancellationTokenSource? operation;

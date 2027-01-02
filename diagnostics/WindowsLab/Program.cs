@@ -77,7 +77,7 @@ internal sealed class LabWindow : Form, IMessageFilter
         panel.Controls.Add(counter);
         var controls = new FlowLayoutPanel { AutoSize = true };
         controls.Controls.Add(stress);
-        foreach (var (name, code) in new[] { ("Показать ConText", 1), ("В трей", 2), ("Звук вкл/выкл", 3) })
+        foreach (var (name, code) in new[] { ("Показать ConText", 1), ("Свернуть", 2), ("Звук вкл/выкл", 3) })
         {
             var action = new Button { Text = name, AutoSize = true };
             action.Click += (_, _) =>

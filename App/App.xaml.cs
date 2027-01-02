@@ -161,7 +161,7 @@ public partial class MainWindow : Window
 
         Mini.Click += (_, _) => WindowState = WindowState.Minimized;
         Maxi.Click += (_, _) => Maximize(); Exit.Click += (_, _) => Close();
-        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && p.ToTray) Hide(); };
+        // Let Windows own minimize and restore. Only closing hides the window.
         Closing += (_, a) =>
         {
             if (quitting) return;

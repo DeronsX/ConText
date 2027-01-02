@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if testing {
             do {
                 defer { try? fm.removeItem(at: base) }
+                print("Checking window and library")
                 view.layoutSubtreeIfNeeded()
                 try selfTest(store)
                 print("PASS macOS window, library, triggers, fields, pasteboard")
@@ -73,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 func selfTest(_ store: Store) throws {
     func check(_ ok: Bool, _ message: String) throws { if !ok { throw Invalid(message) } }
     let export = store.folder.appendingPathComponent("sample.atext")
+    print("Checking archive export")
     try Archive.convert(store.file, to: export)
     let imported = try Archive.read(export)
     try check(imported.entries.map(\.id) == store.library.entries.map(\.id) &&
@@ -117,6 +119,7 @@ func selfTest(_ store: Store) throws {
     var asked = 0
     let rendered = try Fields.render(sample, clipboard: { "wrong" }, ask: { _ in asked += 1; return "Б" })
     try check(rendered.0 == "Б Б" && rendered.1 == 2 && asked == 1, "field reuse")
+    print("Checking private pasteboard")
     let pb = NSPasteboard.withUniqueName()
     defer { pb.releaseGlobally() }
     let lease = PasteboardLease(pb)

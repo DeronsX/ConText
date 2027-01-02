@@ -16,7 +16,9 @@ disk="$PWD/out/ConText-1.0.0-macOS.dmg"
 check_app() {
     python3 - "$1" <<'CHECK'
 import subprocess,sys
-subprocess.run([sys.argv[1], "--self-test"], check=True, timeout=50)
+import os
+subprocess.run([sys.argv[1], "--self-test"], check=True, timeout=50,
+               env={**os.environ, "NSUnbufferedIO": "YES"})
 CHECK
 }
 if [[ "$step" == app || "$step" == all ]]; then
@@ -24,7 +26,8 @@ mkdir -p "$resources" "$(dirname "$bin")" "$out/ConText.iconset" out
 cp macOS/Info.plist "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
 for cpu in arm64 x86_64; do
-    xcrun swiftc -swift-version 5 -O -target "$cpu-apple-macos13.0" macOS/*.swift -o "$out/$cpu"
+    echo "Building $cpu"
+    xcrun swiftc -swift-version 5 -O -whole-module-optimization -target "$cpu-apple-macos13.0" macOS/*.swift -o "$out/$cpu"
 done
 lipo -create "$out/arm64" "$out/x86_64" -output "$bin"
 lipo "$bin" -verify_arch arm64 x86_64

@@ -1,12 +1,25 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-out=$(mktemp -d)
-trap 'rm -rf "$out"' EXIT
+step=${1:-all}
+if [[ "$step" == all ]]; then
+    out=$(mktemp -d)
+    trap 'rm -rf "$out"' EXIT
+else
+    out="$RUNNER_TEMP/context-build"
+fi
 root="$out/stage"
 app="$root/ConText.app"
 resources="$app/Contents/Resources"
 bin="$app/Contents/MacOS/ConText"
+disk="$PWD/out/ConText-1.0.0-macOS.dmg"
+check_app() {
+    python3 - "$1" <<'CHECK'
+import subprocess,sys
+subprocess.run([sys.argv[1], "--self-test"], check=True, timeout=50)
+CHECK
+}
+if [[ "$step" == app || "$step" == all ]]; then
 mkdir -p "$resources" "$(dirname "$bin")" "$out/ConText.iconset" out
 cp macOS/Info.plist "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
@@ -26,6 +39,8 @@ for dim in 16 32 128 256 512; do
 done
 iconutil -c icns -o "$resources/ConText.icns" "$out/ConText.iconset"
 cp -R Licenses "$resources/"
+fi
+if [[ "$step" == exchange || "$step" == all ]]; then
 for cpu in arm64 x64; do
     dir="$resources/Exchange-$cpu"
     dotnet publish macOS/Exchange/Converter.csproj -r "osx-$cpu" -c Release --self-contained true -o "$dir" \
@@ -34,9 +49,12 @@ for cpu in arm64 x64; do
 done
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
-"$bin" --self-test
+fi
+if [[ "$step" == test || "$step" == all ]]; then
+check_app "$bin"
+fi
+if [[ "$step" == image || "$step" == all ]]; then
 ln -s /Applications "$root/Applications"
-disk="$PWD/out/ConText-1.0.0-macOS.dmg"
 hdiutil create -quiet -volname "ConText 1.0" -srcfolder "$root" -format UDZO -ov "$disk"
 hdiutil verify "$disk"
 mount="$out/mounted"
@@ -45,7 +63,8 @@ trap 'hdiutil detach "$mount" || true; rm -rf "$out"' EXIT
 test "$(readlink "$mount/Applications")" = /Applications
 ditto "$mount/ConText.app" "$out/ConText.app"
 codesign --verify --strict --deep "$out/ConText.app"
-"$out/ConText.app/Contents/MacOS/ConText" --self-test
+check_app "$out/ConText.app/Contents/MacOS/ConText"
 cd out
 shasum -a 256 ConText-1.0.0-macOS.dmg > SHA256SUMS-macOS.txt
 cat SHA256SUMS-macOS.txt
+fi

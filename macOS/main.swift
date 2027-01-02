@@ -135,4 +135,9 @@ let app = NSApplication.shared
 let delegate = AppDelegate()
 app.setActivationPolicy(delegate.testing ? .prohibited : .regular)
 app.delegate = delegate
+if delegate.testing {
+    // Run the same setup without waiting for Finder to activate a headless test process.
+    delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    exit(1)
+}
 app.run()

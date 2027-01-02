@@ -212,7 +212,7 @@ internal sealed class Engine : IDisposable
             Post(() => ShowMenu(t, new(e, 0, ""), stamp, start));
         });
     }
-    public void Configure(Catalog data, Preferences settings, bool pause)
+    public void Configure(Catalog data, Preferences settings, bool pause, bool renew = false)
     {
         if (disposed) return;
         bool changed = !ReferenceEquals(data, catalog);
@@ -244,7 +244,13 @@ internal sealed class Engine : IDisposable
                         if (gate.Held) retiring = true;
                         else Unhook();
                     }
-                    else if (keyHandle == 0) Install();
+                    else
+                    {
+                        // A suspended desktop can lose the low-level hooks. Do not
+                        // interrupt the key-up belonging to a held menu command.
+                        if (renew && !gate.Held && keyHandle != 0) Unhook();
+                        if (keyHandle == 0 && faulted == 0) Install();
+                    }
                     UpdateFilter();
                     suspended = pause || faulted != 0 || version != Interlocked.Read(ref configuration);
                     if (Lab.Active && faulted == 0) Lab.Signal(owner, 1);
@@ -342,7 +348,9 @@ internal sealed class Engine : IDisposable
         {
             if (h == 0) return;
             bool ok = events ? UnhookWinEvent(h) : UnhookWindowsHookEx(h);
-            TraceLog.Write(name, ok ? "removed" : "remove-failed", ok ? 0 : Marshal.GetLastPInvokeError());
+            int error = ok ? 0 : Marshal.GetLastPInvokeError();
+            if (!events && error == 1404) ok = true; // ERROR_INVALID_HOOK_HANDLE, already gone.
+            TraceLog.Write(name, ok ? "removed" : "remove-failed", error);
             if (ok) h = 0;
             else { suspended = true; Fail(new InvalidOperationException("Unhook")); }
         }
@@ -781,8 +789,7 @@ internal sealed class Engine : IDisposable
             bool multiline = text.IndexOfAny(['\n', '\r', '\t']) >= 0;
             int left = result.Left > 0 ? result.Left + (hit.Suffix == "" ? 0 : 1) : 0;
             if (left > 8000 || !Fresh(stamp.Value)) return;
-            // Automatic expansion always publishes one complete payload. Only
-            // an explicit Unicode profile may request per-character packets.
+            // Prefer a single undoable edit or one complete paste.
             if (method == Paste.Auto && !rich && left == 0 &&
                 DirectEdit.Replace(target, hit, text, Valid, () => !tracked || instant.Claim(hit)) is bool direct)
             {
@@ -791,10 +798,27 @@ internal sealed class Engine : IDisposable
                 return;
             }
             bool useClipboard = method != Paste.Unicode || multiline || text.Length > 128;
-            bool ok = useClipboard
-                ? await clip.Paste(target, text, html, rtf, prefs.PostReadDelay, Valid, check => Submit(null, left, check))
-                : (await Submit(text, left, Authorized)).Accepted;
-            Complete(ok);
+            if (useClipboard)
+            {
+                var status = await clip.Paste(target, text, html, rtf, prefs.PostReadDelay, Valid,
+                    check => Submit(null, left, check));
+                // Only an unavailable snapshot BEFORE publication allows a fallback.
+                // Never issue another deletion after an attempted or unconfirmed paste.
+                if (status != PasteResult.Unavailable || !Valid())
+                {
+                    Complete(status == PasteResult.Accepted);
+                    return;
+                }
+                TraceLog.Write("insert", "clipboard-unavailable");
+                if ((multiline || text.Length > 8000) && left == 0 &&
+                    DirectEdit.Replace(target, hit, text, Valid, () => !tracked || instant.Claim(hit)) is bool edit)
+                {
+                    Complete(edit);
+                    return;
+                }
+                if (!Native.CanType(text)) { Complete(false); return; }
+            }
+            Complete((await Submit(text, left, Authorized)).Accepted);
         }
         catch (OperationCanceledException) { outcome = "cancelled"; if (!disposed && !target.Same && !suspended && Native.GetForegroundWindow()==0) SetForegroundWindow(target.Hwnd); }
         catch (Exception ex)

@@ -258,8 +258,6 @@ public partial class MainWindow
     void SectionList()
     {
         var popup = new Popup { PlacementTarget = Sections, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 3 };
-        var create = Btn("", () => { popup.IsOpen = false; EditSection(null); });
-        create.Content = IconText("folder+", "Новый раздел", "Lilac"); create.Background = BrushOf("Selected"); create.HorizontalContentAlignment = HorizontalAlignment.Left;
         var list = new ListBox { MaxHeight = Math.Max(195, ActualHeight * .55), FontFamily=ListFace, FontWeight=FontWeights.SemiBold };
         ListBoxItem? active = null;
         void AddRow(string id, string name, string icon, int depth = 0, Entry? e = null)
@@ -297,7 +295,7 @@ public partial class MainWindow
             if (a.Key == Key.Escape) popup.IsOpen = false;
             if (a.Key == Key.Enter && list.SelectedItem is ListBoxItem item) { popup.IsOpen = false; Switch((string)item.Tag); }
         };
-        popup.Child = new Border { Width = Math.Max(320, Sections.ActualWidth), CornerRadius = new(Math.Clamp(p.Look.Radius, 0, 20)), Background = BrushOf("Panel"), BorderThickness = new(1), BorderBrush = BrushOf("Line"), Padding = new(8), Child = Stack(create, new Separator().Gap(2, 5, 2, 4), list) };
+        popup.Child = new Border { Width = Math.Max(320, Sections.ActualWidth), CornerRadius = new(Math.Clamp(p.Look.Radius, 0, 20)), Background = BrushOf("Panel"), BorderThickness = new(1), BorderBrush = BrushOf("Line"), Padding = new(8), Child = list };
         popup.Opened += (_, _) => { list.SelectedItem = active; active?.Focus(); if (active != null) list.ScrollIntoView(active); };
         popup.IsOpen = true;
     }

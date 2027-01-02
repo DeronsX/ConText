@@ -6,6 +6,7 @@ using static ConText.Native;
 namespace ConText;
 
 // Snapshot only movable data. Ownership and the sequence number are checked under OpenClipboard.
+internal enum PasteResult { Cancelled, Unavailable, Accepted }
 internal sealed class ClipboardLease(nint owner) : IDisposable
 {
     [DllImport("user32.dll", SetLastError = true)] static extern bool OpenClipboard(nint hwnd);
@@ -183,9 +184,9 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
     }
     // A clipboard provider may render data lazily. Isolate that call from the
     // hook and WPF. A late read has no authority to empty or publish anything.
-    readonly BlockingCollection<TaskCompletionSource<SnapshotData?>> requests = new(1);
+    readonly BlockingCollection<(uint Expected, TaskCompletionSource<SnapshotData?> Completion)> requests = new(1);
     Thread? reader;
-    Task<SnapshotData?> ReadAsync()
+    Task<SnapshotData?> ReadAsync(uint expected)
     {
         if (reader == null)
         {
@@ -195,12 +196,12 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
             reader = worker;
         }
         var tcs = new TaskCompletionSource<SnapshotData?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!requests.TryAdd(tcs)) tcs.TrySetResult(null);
+        if (!requests.TryAdd((expected, tcs))) tcs.TrySetResult(null);
         return tcs.Task;
     }
     void ReadLoop()
     {
-        foreach (var tcs in requests.GetConsumingEnumerable())
+        foreach (var (expected, tcs) in requests.GetConsumingEnumerable())
         {
             SnapshotData? result = null;
             try
@@ -209,6 +210,9 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
                 {
                     try
                     {
+                        // A new user copy between the two opens must win. Rendering a
+                        // delayed format inside the lock may itself advance the sequence.
+                        if (GetClipboardSequenceNumber() != expected) continue;
                         var blocks = Snapshot();
                         if (blocks != null) result = new(blocks, GetClipboardSequenceNumber());
                     }
@@ -229,36 +233,39 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
         }
         return false;
     }
-    public async Task<bool> Paste(Target target, string text, string? html, string? rtf, int delay, Func<bool> valid,
+    public async Task<PasteResult> Paste(Target target, string text, string? html, string? rtf, int delay, Func<bool> valid,
         Func<Func<bool>, ValueTask<(bool Accepted, bool PasteQueued)>> submit)
     {
-        if (disposed || reading is { IsCompleted: false } || !valid()) return false;
+        if (disposed || !valid()) return PasteResult.Cancelled;
+        if (current is { Sent: true, CanReplace: false } && GetClipboardOwner() == owner)
+            return PasteResult.Cancelled;
+        if (reading is { IsCompleted: false }) return PasteResult.Unavailable;
         var formats = new Dictionary<uint, byte[]> { [13] = Encoding.Unicode.GetBytes(text + "\0") };
         if (html != null) formats[RegisterClipboardFormat("HTML Format")] = Encoding.UTF8.GetBytes(SafeMarkup.ClipboardHtml(html) + "\0");
         if (rtf != null) formats[RegisterClipboardFormat("Rich Text Format")] = Encoding.Latin1.GetBytes(rtf + "\0");
-        if (formats.ContainsKey(0) || marker == 0 || exclude == 0 || history == 0 || cloud == 0) return false;
+        if (formats.ContainsKey(0) || marker == 0 || exclude == 0 || history == 0 || cloud == 0) return PasteResult.Cancelled;
 
         // Preserve the very first snapshot throughout a burst of pastes.
-        if (!await Open(valid)) return false;
+        if (!await Open(valid)) return PasteResult.Unavailable;
         bool reuse = saved != null && OwnsOpenClipboard();
         if (reuse && current is { Sent: true, CanReplace: false })
         {
             // Do not overwrite an unread paste or delete another abbreviation.
             CloseClipboard();
-            return false;
+            return PasteResult.Cancelled;
         }
         if (!reuse)
         {
             current = null; saved = null; published = false;
             uint expected = GetClipboardSequenceNumber();
             CloseClipboard();
-            reading = ReadAsync();
+            reading = ReadAsync(expected);
             SnapshotData? snapshot;
             try { snapshot = await reading.WaitAsync(TimeSpan.FromMilliseconds(350)); }
-            catch (TimeoutException) { TraceLog.Write("clipboard", "read-timeout"); return false; }
+            catch (TimeoutException) { TraceLog.Write("clipboard", "read-timeout"); return PasteResult.Unavailable; }
             reading = null;
-            if (snapshot == null || expected != snapshot.Sequence || !await Open(valid)) return false;
-            if (GetClipboardSequenceNumber() != expected) { CloseClipboard(); return false; }
+            if (snapshot == null || !await Open(valid)) return PasteResult.Unavailable;
+            if (GetClipboardSequenceNumber() != snapshot.Sequence) { CloseClipboard(); return PasteResult.Unavailable; }
             saved = snapshot.Blocks;
         }
         var item = new Publication(formats, target);
@@ -268,7 +275,7 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
         {
             try
             {
-                if (!valid() || !target.Same || !EmptyClipboard()) return false;
+                if (!valid() || !target.Same || !EmptyClipboard()) return PasteResult.Cancelled;
                 emptied = true;
                 published = true;
                 ticket = ++token;
@@ -287,11 +294,11 @@ internal sealed class ClipboardLease(nint owner) : IDisposable
                 // Owner + marker must still agree before either paste or restore.
                 if (emptied) sequence = GetClipboardSequenceNumber();
             }
-            if (!ready || !OwnsClipboard()) return false;
+            if (!ready || !OwnsClipboard()) return PasteResult.Cancelled;
             item.Sent = true;
             var result = await submit(() => valid() && OwnsClipboard());
             queued = result.PasteQueued;
-            return result.Accepted;
+            return result.Accepted ? PasteResult.Accepted : PasteResult.Cancelled;
         }
         finally
         {

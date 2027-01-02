@@ -37,7 +37,10 @@ public partial class MainWindow
         };
         Deactivated += (_, _) => underline = null;
         NewFolder.Content = IconText("folder+", "Новая папка");
-        NewFolder.Click += (_, _) => EditSection(null);
+        CreateSection.Content = IconText("folder+", "", "Lilac");
+        NewFolder.Click += Create;
+        CreateSection.Click += Create;
+        void Create(object sender, RoutedEventArgs args) => EditSection(null);
         Rows.PreviewMouseLeftButtonUp += (_, a) =>
         {
             if (!TreeMode || Keyboard.Modifiers != ModifierKeys.None || a.OriginalSource is not DependencyObject source ||

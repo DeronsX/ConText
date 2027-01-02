@@ -169,7 +169,7 @@ public partial class MainWindow : Window
             if (!Leave()) return;
             SaveWindow(); Hide();
         };
-        SystemEvents.SessionSwitch += Session; SystemEvents.UserPreferenceChanged += Appearance;
+        SystemEvents.PowerModeChanged += Power; SystemEvents.SessionSwitch += Session; SystemEvents.UserPreferenceChanged += Appearance;
         resume.Tick += (_, _) => Pause(false);
         usageTimer.Tick += (_, _) => Guard(FlushUsage);
         backups.Tick += (_, _) => Guard(() => { FlushUsage(); db.Backup(); });
@@ -193,10 +193,15 @@ public partial class MainWindow : Window
     void DragTitle(object sender, MouseButtonEventArgs a) { if (a.ClickCount == 2) Maximize(); else if (a.ButtonState == MouseButtonState.Pressed) DragMove(); }
     void Maximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void Appearance(object sender, UserPreferenceChangedEventArgs e) { if (p.Look.Mode == "Системная") Dispatcher.InvokeAsync(() => Theme(p.Look)); }
+    void Power(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+            Dispatcher.InvokeAsync(() => Configure(renew: true));
+    }
     void Session(object sender, SessionSwitchEventArgs e)
     {
         if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)
-            Dispatcher.InvokeAsync(() => { locked = e.Reason == SessionSwitchReason.SessionLock; Configure(); });
+            Dispatcher.InvokeAsync(() => { locked = e.Reason == SessionSwitchReason.SessionLock; Configure(renew: !locked); });
     }
     nint Messages(nint h, int msg, nint w, nint l, ref bool handled)
     {
@@ -266,9 +271,9 @@ public partial class MainWindow : Window
         if (value && minutes > 0) { until = DateTime.Now.AddMinutes(minutes); resume.Interval = TimeSpan.FromMinutes(minutes); resume.Start(); }
         Configure();
     }
-    void Configure()
+    void Configure(bool renew = false)
     {
-        engine.Configure(catalog, p, paused || locked || Lab.NoHook);
+        engine.Configure(catalog, p, paused || locked || Lab.NoHook, renew);
         StateText.Text = paused ? until == null ? "Подстановка на паузе" : $"Пауза до {until:HH:mm}" : Lab.PassThrough ? "Режим проверки" : p.Hook && !Lab.NoHook ? "Подстановка активна" : "Перехват отключён";
         Light.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, paused || !p.Hook || Lab.NoHook || Lab.PassThrough ? "Gold" : "Live");
         tray.Text = "ConText · " + StateText.Text;
@@ -315,7 +320,7 @@ public partial class MainWindow : Window
         closeListener?.Unregister(null); closeRequest?.Dispose();
         StopUpdates();
         TraceLog.Write("app", confirm ? "tray-exit" : "session-or-test-exit");
-        SaveWindow(); backups.Stop(); resume.Stop(); debounce.Stop(); usageTimer.Stop(); source.RemoveHook(Messages); SystemEvents.SessionSwitch -= Session; SystemEvents.UserPreferenceChanged -= Appearance;
+        SaveWindow(); backups.Stop(); resume.Stop(); debounce.Stop(); usageTimer.Stop(); source.RemoveHook(Messages); SystemEvents.PowerModeChanged -= Power; SystemEvents.SessionSwitch -= Session; SystemEvents.UserPreferenceChanged -= Appearance;
         engine.Dispose(); Guard(FlushUsage); sound.Dispose(); tray.Visible = false; tray.Icon?.Dispose(); tray.Dispose(); db.Dispose(); Application.Current.Shutdown();
     }
     // Keep counters current in memory, coalesce repeat hits into one SQLite transaction.

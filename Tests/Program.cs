@@ -335,6 +335,10 @@ void VerifyInput()
     var batch = ConText.Native.Batch(3, source, 1);
     Check(batch.Length == (3 + source.Length + 1) * 2 && batch.All(k => k.type == 1 && k.key.extra == ConText.Native.OwnInput && k.key.vk != 13) &&
         new string(batch.Where(k => k.key.flags == 4).Select(k => (char)k.key.scan).ToArray()) == source, "UTF-16 SendInput including surrogate pair, own tag, no Enter");
+    Check(ConText.Native.CanType("Тест 👋") && ConText.Native.CanType(new string('x',8000)) &&
+        !ConText.Native.CanType(new string('x',8001)) &&
+        new[] {"", "a\tb", "a\nb", "a\rb", "a\0b"}.All(x => ConText.Native.Batch(3,x,0).Length == 0),
+        "clipboard fallback rejects unsafe packets before deletion");
     var paste = ConText.Native.Batch(2, null, 0);
     Check(paste.Select(k => (int)k.key.vk).SequenceEqual([8,8,8,8,17,86,86,17]) &&
         paste.Select(k => (int)k.key.flags).SequenceEqual([0,2,0,2,0,0,2,2]), "Ctrl+V batch in one call");

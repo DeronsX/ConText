@@ -37,6 +37,8 @@
    <Grid.ColumnDefinitions><ColumnDefinition Width="29*"/><ColumnDefinition Width="35*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Button x:Name="NewFolder" Margin="0,0,12,0" Visibility="Collapsed"/>
    <DockPanel x:Name="StandardNav" Margin="0,0,12,0">
+   <Button x:Name="CreateSection" DockPanel.Dock="Right" Width="42" Margin="8,0,0,0"
+           Padding="5" ToolTip="Новый раздел" AutomationProperties.Name="Новый раздел"/>
    <Button x:Name="Sections" Padding="9,4" HorizontalContentAlignment="Stretch">
     <DockPanel><Path DockPanel.Dock="Right" Stroke="{DynamicResource Ink}" Data="M0,0 L5,5 10,0" StrokeThickness="1.6" VerticalAlignment="Center"/>
      <TextBlock x:Name="SectionName" FontWeight="{DynamicResource Weight}" Text="Все разделы" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>

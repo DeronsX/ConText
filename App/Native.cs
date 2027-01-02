@@ -162,13 +162,14 @@ internal static class Native
             TraceLog.Write("manual-paste", sent == batch.Length ? "accepted" : "partial");
         }
     }
+    internal static bool CanType(string text) => text.Length is > 0 and <= 8000 &&
+        text.IndexOfAny(['\r', '\n', '\t', '\0']) < 0;
     internal static Input[] Batch(int delete, string? unicode, int left, nuint tag = OwnInput)
         => BuildBatch(delete, unicode, left, tag, null, out _);
     internal static Input[] BuildBatch(int delete, string? unicode, int left, nuint tag, Input[]? scratch, out int count)
     {
         count = 0;
-        if (delete is < 0 or > 256 || left is < 0 or > 8000 || unicode?.Length > 8000 ||
-            unicode?.IndexOfAny(['\r','\n','\t']) >= 0) return [];
+        if (delete is < 0 or > 256 || left is < 0 or > 8000 || unicode != null && !CanType(unicode)) return [];
         count = 2 * (delete + (unicode?.Length ?? 2) + left);
         var batch = unicode == null && scratch != null && scratch.Length >= count ? scratch : new Input[count];
         int pos = 0;

@@ -107,6 +107,9 @@ internal sealed class LabWindow : Form, IMessageFilter
     [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32.dll")] static extern bool OpenClipboard(nint hwnd);
     [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] static extern nint SetClipboardData(uint format, nint data);
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern nint GetClipboardData(uint format);
     [DllImport("kernel32.dll")] static extern nint GlobalLock(nint h);
     [DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint h);
@@ -532,6 +535,33 @@ internal sealed class LabWindow : Form, IMessageFilter
         finally { anonymousRead = false; }
         if (Clipboard.GetText() != newer) throw new InvalidOperationException();
         Log("clipboard newer copy preserved");
+        // The isolated fixture is the only writer. Leave the clipboard locked
+        // past the open deadline, then simulate a non-serializable owner format.
+        pasteCount = 0;
+        if (!FocusedChat() || !OpenClipboard(Handle)) throw new InvalidOperationException();
+        try { await Measure("clipboard-busy", "ZZR", "Тест", 1, token); }
+        finally { CloseClipboard(); }
+        if (pasteCount != 0 || Clipboard.GetText() != newer) throw new InvalidOperationException();
+        if (!FocusedChat() || !OpenClipboard(Handle)) throw new InvalidOperationException();
+        try
+        {
+            if (!EmptyClipboard()) throw new InvalidOperationException();
+            SetClipboardData(128, 0); // CF_OWNERDISPLAY
+        }
+        finally { CloseClipboard(); }
+        if (!IsClipboardFormatAvailable(128)) throw new InvalidOperationException();
+        uint before = GetClipboardSequenceNumber();
+        await Task.Delay(13000, token);
+        await Measure("idle-owner-display", "ZZX", "OK", 2, token);
+        await Task.Delay(80, token);
+        if (chat.Text != "OK" || pasteCount != 0 || GetClipboardSequenceNumber() != before ||
+            !IsClipboardFormatAvailable(128)) throw new InvalidOperationException();
+        Copy(newer);
+        await Measure("clipboard-recovered", "ZZX", "OK", 1, token);
+        await WaitFor(() => !IsClipboardFormatAvailable(lease), token);
+        if (pasteCount != 1 || Clipboard.GetText() != newer) throw new InvalidOperationException();
+        replacements += 4;
+        Log("clipboard locked, idle, unsupported format and automatic recovery passed");
         if (downs != 0 || ups != 0 || sent != 0) throw new InvalidOperationException();
     }
     async Task Stress()

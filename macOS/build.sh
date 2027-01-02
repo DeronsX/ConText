@@ -15,6 +15,8 @@ for cpu in arm64 x86_64; do
 done
 lipo -create "$out/arm64" "$out/x86_64" -output "$bin"
 lipo "$bin" -verify_arch arm64 x86_64
+lipo -archs "$bin"
+uname -m
 for dim in 16 32 128 256 512; do
     for scale in 1 2; do
         suffix=""

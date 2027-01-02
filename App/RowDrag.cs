@@ -13,7 +13,13 @@ public partial class MainWindow
         {
             if (Bounds.IsEmpty) return;
             var brush = BrushOf("Lilac");
-            if (Inside) dc.DrawRoundedRectangle(null, new Pen(brush, 2), Bounds, 6, 6);
+            if (Inside)
+            {
+                dc.PushOpacity(.26);
+                dc.DrawRoundedRectangle(brush, null, Bounds, 6, 6);
+                dc.Pop();
+                dc.DrawRoundedRectangle(null, new Pen(brush, 2), Bounds, 6, 6);
+            }
             else
             {
                 dc.DrawLine(new Pen(brush, 2.5), Bounds.TopLeft, Bounds.TopRight);
@@ -62,12 +68,8 @@ public partial class MainWindow
             target = view.Item;
             var pos = row.TranslatePoint(new Point(), Rows);
             double ratio = (point.Y - pos.Y) / Math.Max(1, row.ActualHeight);
-            bool into = target.Folder && point.X - start.X > 32 && ratio is > .2 and < .8;
-            // The whole lower row is a valid target for a downward move and
-            // the upper row for an upward move, even with compact row heights.
-            bool after = source.Parent == target.Parent && source.Order != target.Order
-                ? source.Order < target.Order : ratio >= .5;
-            slot = into ? .5 : after ? 1 : 0;
+            bool into = target.Folder && ratio is >= .28 and <= .72;
+            slot = into ? .5 : ratio >= .5 ? 1 : 0;
             mark.Inside = into;
             double x = pos.X + Math.Min(130, view.Depth * 15) + 8;
             double y = into ? pos.Y + 1 : Math.Clamp(pos.Y + slot * row.ActualHeight, 2, Math.Max(2,Rows.ActualHeight - 2));

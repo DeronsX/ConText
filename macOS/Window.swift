@@ -33,13 +33,15 @@ final class Store: ObservableObject {
             self.error = "Библиотеку не удалось открыть. Исходный файл сохранён. " + error.localizedDescription
         }
     }
-    var folders: [Snippet] { library.entries.filter(\.folder) }
+    var dragged: String?
+    var blocked = Set<String>()
+    var folders: [Snippet] { library.outline().map { $0.0 }.filter(\.folder) }
     var selected: Snippet? { library.entries.first { $0.id == selection } }
-    var rows: [Snippet] {
-        let allowed = section.map { library.descendants($0) }
-        return library.entries.filter { s in
-            (allowed == nil || allowed!.contains(s.id)) && s.id != section &&
-                (query.isEmpty || ([s.name, s.text] + s.keys).contains { $0.localizedCaseInsensitiveContains(query) })
+    var rows: [(Snippet,Int)] {
+        let tree = library.outline(parent: section)
+        if query.isEmpty { return tree }
+        return tree.filter { s, _ in
+            ([s.name, s.text] + s.keys).contains { $0.localizedCaseInsensitiveContains(query) }
         }
     }
     func commit(_ data: Library) throws {
@@ -250,26 +252,13 @@ struct MainView: View {
                             Text("Все разделы").tag(String?.none)
                             ForEach(store.folders) { Text($0.title).tag(Optional($0.id)) }
                         }.labelsHidden().onChange(of: store.section) { _ in
-                            if !store.rows.contains(where: { $0.id == store.selection }) { store.selection = nil }
+                            if !store.rows.contains(where: { $0.0.id == store.selection }) { store.selection = nil }
                         }
                         Button { store.create(true) } label: { Image(systemName: "folder.badge.plus") }.help("Новый раздел")
                     }
                     TextField("Поиск шаблонов", text: $store.query).textFieldStyle(.roundedBorder)
-                    List(store.rows, selection: $store.selection) { row in
-                        HStack {
-                            if row.folder { Image(systemName: "folder.fill").foregroundStyle(accent) }
-                            Text(row.title).lineLimit(1)
-                            Spacer()
-                            if let key = row.keys.first {
-                                Text(key).lineLimit(1).padding(.horizontal, 7).padding(.vertical, 3)
-                                    .background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
-                            }
-                        }.font(.system(size: 14, weight: .medium)).padding(.vertical, 5)
-                        .opacity(row.enabled ? 1 : 0.55).tag(row.id)
-                        .contextMenu {
-                            Button("Изменить") { store.editing = row }
-                            Button("Удалить…") { store.remove(row) }
-                        }
+                    List(store.rows, id: \.0.id, selection: $store.selection) { record in
+                        LibraryRow(store: store, row: record.0, depth: record.1).tag(record.0.id)
                     }.listStyle(.sidebar)
                     Button { store.create(false) } label: {
                         Label("Добавить шаблон", systemImage: "plus").frame(maxWidth: .infinity)

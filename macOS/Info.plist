@@ -14,4 +14,8 @@
 <key>NSHumanReadableCopyright</key><string>ConText by Derons</string>
 <key>NSAccessibilityUsageDescription</key><string>Подстановка сокращений в других приложениях по вашему запросу.</string>
 <key>NSInputMonitoringUsageDescription</key><string>Распознавание ваших сокращений во время ввода.</string>
+<key>UTExportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>com.deronsx.context.library-row</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+</dict></array>
 </dict></plist>

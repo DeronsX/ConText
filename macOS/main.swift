@@ -81,6 +81,7 @@ func selfTest(_ store: Store) throws {
               imported.entries.map(\.keys) == store.library.entries.map(\.keys) &&
               imported.entries.map(\.text) == store.library.entries.map(\.text), "archive roundtrip")
     print("PASS .context to .atext to .context")
+    try testMovement(store)
     var lib = Library.example()
     let portable = Snippet.new("Тест полей", key: "п1", text: "{{field:Имя}} {{list:Ответ|Да|Нет}} {{field:Имя}}")
     let fieldsLibrary = Library(entries: [portable])

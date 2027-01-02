@@ -14,7 +14,7 @@ for cpu in arm64 x86_64; do
     xcrun swiftc -swift-version 5 -O -target "$cpu-apple-macos13.0" macOS/*.swift -o "$out/$cpu"
 done
 lipo -create "$out/arm64" "$out/x86_64" -output "$bin"
-lipo -verify_arch arm64 x86_64 "$bin"
+lipo "$bin" -verify_arch arm64 x86_64
 for dim in 16 32 128 256 512; do
     for scale in 1 2; do
         suffix=""
